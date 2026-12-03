@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tls-pipeline-localiser"
-version = "0.1.7"
+dynamic = ["version"]
 description = "Resolve, localise and expose versioned pipeline releases for DCC hosts."
 requires-python = ">=3.11"
 dependencies = []
@@ -17,3 +17,6 @@ theline-pipeline = "localiser_tray.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "localiser_tray.version.__version__"}

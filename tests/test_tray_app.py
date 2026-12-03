@@ -1,6 +1,7 @@
 """The tray app end to end, with the real window and manager running offscreen against a temp pipeline root."""
 import json
 import os
+import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -199,6 +200,41 @@ class TrayAppTests(WorkstationTestCase):
             launcher.buttons[("maya", SERIES)].click()
         self.assertEqual(launch.call_args.args[:2], ("maya", SERIES))
 
+    @unittest.skipUnless(sys.platform.startswith("win"), "Windows console launches")
+    def test_launcher_offers_supported_consoles_without_changing_normal_launch(self):
+        from PySide6.QtGui import QContextMenuEvent
+        from PySide6.QtWidgets import QMenu, QStyleOptionToolButton
+
+        self.write_local(hosts={"maya": [SERIES], "nuke": ["17.0"]})
+        manager = self.make_manager()
+        self.wait_for(lambda: not manager.busy)
+        choices = [("maya", SERIES), ("nuke", "17.0"), ("blender", "5.2")]
+        manager.launcher.show_choices([*choices, ("harmony", "24")])
+        self.assertIsNone(manager.launcher.buttons[("harmony", "24")].findChild(QMenu))
+        for choice in choices:
+            with self.subTest(host=choice[0]):
+                button = manager.launcher.buttons[choice]
+                style = QStyleOptionToolButton()
+                button.initStyleOption(style)
+                self.assertFalse(style.features & QStyleOptionToolButton.ToolButtonFeature.HasMenu)
+                pos = button.rect().center()
+                QApplication.sendEvent(button, QContextMenuEvent(
+                    QContextMenuEvent.Reason.Mouse, pos, button.mapToGlobal(pos),
+                ))
+                menu = QApplication.activePopupWidget()
+                self.assertIsInstance(menu, QMenu)
+                self.addCleanup(menu.hide)
+                console = next(action for action in menu.actions() if action.text() == "Launch with Console")
+                with patch.object(self.app, "launch_host") as launch:
+                    console.trigger()
+                    menu.hide()
+                    button.click()
+                diagnostic, normal = launch.call_args_list
+                self.assertEqual(diagnostic.args, normal.args)
+                self.assertEqual(diagnostic.args[:2], choice)
+                self.assertTrue(diagnostic.kwargs["show_console"])
+                self.assertFalse(normal.kwargs["show_console"])
+
     def test_the_launcher_has_nothing_to_change(self):
         from PySide6.QtWidgets import QCheckBox, QLineEdit
 
@@ -262,6 +298,32 @@ class TrayAppTests(WorkstationTestCase):
                 label = manager.window.settings.version_label
                 self.assertEqual(label.text(), "Application version: 9.8.7")
                 self.assertTrue(label.isVisible())
+
+    def test_startup_version_ignores_stale_distribution_metadata_after_an_upgrade(self):
+        import sys
+        from importlib.metadata import version
+
+        original = self.qt.applicationVersion()
+        self.addCleanup(self.qt.setApplicationVersion, original)
+        metadata = self.tmp / "tls_pipeline_localiser-0.0.0.dist-info"
+        metadata.mkdir()
+        (metadata / "METADATA").write_text("Name: tls-pipeline-localiser\nVersion: 0.0.0\n", encoding="utf-8")
+        with patch.object(sys, "path", [str(self.tmp), *sys.path]), \
+                patch.object(self.app, "QApplication", return_value=self.qt), \
+                patch.object(self.app, "acquire_single_instance", return_value=None), \
+                patch.object(self.app, "__version__", "9.8.7", create=True), patch("builtins.print"):
+            self.assertEqual(version("tls-pipeline-localiser"), "0.0.0")
+            self.assertEqual(self.app.main(["theline-pipeline"]), 0)
+        window = self.app.MainWindow()
+        self.addCleanup(window.deleteLater)
+        self.assertEqual(window.settings.version_label.text(), "Application version: 9.8.7")
+
+    def test_packaged_smoke_test_rejects_an_unexpected_application_version(self):
+        original = self.qt.applicationVersion()
+        self.addCleanup(self.qt.setApplicationVersion, original)
+        with patch.object(self.app, "QApplication", return_value=self.qt), \
+                self.assertRaisesRegex(self.app.LocaliserError, "expected.*0.0.0"):
+            self.app.main(["theline-pipeline", "--smoke-test", "--expected-version=0.0.0"])
 
     def test_dark_theme_overrides_a_light_palette_for_windows_and_controls(self):
         from PySide6.QtGui import QColor, QPalette

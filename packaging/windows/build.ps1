@@ -36,6 +36,11 @@ try {
         throw "Python 3.11 or newer is required."
     }
 
+    $version = & $PythonExecutable -I -S -c "import runpy; print(runpy.run_path(r'src\localiser_tray\version.py')['__version__'])"
+    if ($LASTEXITCODE -ne 0 -or -not $version) {
+        throw "Could not read the application version from src\localiser_tray\version.py."
+    }
+
     & $PythonExecutable -m pip install -e ".[tray]" -r $pythonRequirements
     if ($LASTEXITCODE -ne 0) {
         throw "Installing the application and Windows build dependencies failed."
@@ -47,19 +52,22 @@ try {
     }
 
     $app = Join-Path $appDist "TheLinePipeline.exe"
-    $smoke = Start-Process -FilePath $app -ArgumentList "--smoke-test" -Wait -PassThru
-    if ($smoke.ExitCode -ne 0) {
-        throw "The packaged application smoke test failed."
+    $staleMetadata = Join-Path $appDist "_internal\tls_pipeline_localiser-0.0.0.dist-info"
+    New-Item -ItemType Directory -Path $staleMetadata | Out-Null
+    Set-Content -LiteralPath (Join-Path $staleMetadata "METADATA") -Encoding ASCII -Value "Metadata-Version: 2.1`nName: tls-pipeline-localiser`nVersion: 0.0.0`n"
+    try {
+        $smoke = Start-Process -FilePath $app -ArgumentList "--smoke-test", "--expected-version=$version" -Wait -PassThru
+        if ($smoke.ExitCode -ne 0) {
+            throw "The packaged application smoke test failed."
+        }
+        Write-Output "Packaged version $version verified with stale upgrade metadata."
+    } finally {
+        Remove-Item -LiteralPath $staleMetadata -Recurse -Force
     }
 
     & $PythonExecutable -I -S (Join-Path $PSScriptRoot "check_pipeline.py") (Join-Path $appDist "_internal")
     if ($LASTEXITCODE -ne 0) {
         throw "The packaged DCC pipeline initialization test failed."
-    }
-
-    $version = & $PythonExecutable -c "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])"
-    if ($LASTEXITCODE -ne 0 -or -not $version) {
-        throw "Could not read the project version from pyproject.toml."
     }
 
     $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue

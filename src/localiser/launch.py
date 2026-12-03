@@ -20,6 +20,10 @@ from .resolve import ROOT_VARIABLE
 from .sync import dev_release, pipeline_root, source_variable, startup_release
 
 
+def supports_launch_console(host: str) -> bool:
+    return sys.platform.startswith("win") and host in {"blender", "maya", "nuke"}
+
+
 def launch_environment(
     host: str, series: str, config: LocalConfig, environ: Mapping[str, str] | None = None
 ) -> dict[str, str]:
@@ -55,15 +59,18 @@ def launch_host(
     config: LocalConfig,
     environ: Mapping[str, str] | None = None,
     command: Sequence[str] | None = None,
+    *,
+    show_console: bool = False,
 ) -> subprocess.Popen:
     """Start the installed `host` `series` (or `command`) without waiting for it, and return the process.
 
-    Logging is the host's own business (its console or script editor, and the files `tls_common` writes). The
-    caller (a tray app started from a shortcut) usually has no console, and a host that inherits standard streams
-    that don't exist fails to load the pipeline, so they are pointed at nothing. The host gets a hidden console
-    rather than none (CREATE_NO_WINDOW, not DETACHED_PROCESS): without one, every console program the host
-    starts, Nuke's frame server for one, opens its own empty window. Python in the host is told to write UTF-8,
-    so a toolchain printing a symbol can't fail on the Windows code page."""
+    Quiet launches use DEVNULL because the tray may have no valid standard handles. On Windows they use
+    CREATE_NO_WINDOW, not DETACHED_PROCESS, so Nuke's Frame Server doesn't open empty consoles.
+    For a diagnostic launch, Maya uses its own Output Window; Blender and Nuke share a new Windows console
+    with their console children. Host logging configuration is unchanged."""
+    windows = sys.platform.startswith("win")
+    if show_console and not supports_launch_console(host):
+        raise LocaliserError("Launch with Console is only available for Blender, Maya and Nuke on Windows")
     env = launch_environment(host, series, config, environ)
     env.setdefault("PYTHONIOENCODING", "utf-8")
     if command is None:
@@ -71,7 +78,18 @@ def launch_host(
         if program is None:
             raise LocaliserError(f"{HOSTS[host].display_name} {series} was not found in the standard install folders")
         command = [str(program)]
-    flags = (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if sys.platform.startswith("win") else 0
+        if show_console and host == "maya":
+            command += ["-command", "outputWindow -show on;"]
+    if show_console:
+        env.setdefault("PYTHONUNBUFFERED", "1")
+        if host == "maya":
+            # Maya is a GUI executable that provides its own stdout/stderr Output Window.
+            env.pop("MAYA_NO_CONSOLE_WINDOW", None)
+            return subprocess.Popen(list(command), env=env, close_fds=True)
+        # Redirecting even one stream makes Popen supply the tray's other handles instead.
+        return subprocess.Popen(list(command), env=env, close_fds=True, creationflags=subprocess.CREATE_NEW_CONSOLE)
+
+    flags = (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if windows else 0
     return subprocess.Popen(
         list(command), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=True, creationflags=flags,

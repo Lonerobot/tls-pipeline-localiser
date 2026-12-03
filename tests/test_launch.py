@@ -190,6 +190,36 @@ class LaunchTests(WorkstationTestCase):
         flags = popen.call_args.kwargs["creationflags"]
         self.assertTrue(flags & subprocess.CREATE_NO_WINDOW)
         self.assertFalse(flags & subprocess.DETACHED_PROCESS)
+
+    @unittest.skipUnless(sys.platform.startswith("win"), "Windows console flags")
+    def test_console_launch_keeps_the_pipeline_and_uses_the_hosts_console(self):
+        hosts = {"maya": SERIES, "nuke": "17.0", "blender": "5.2"}
+        self.write_studio_config({host: {series: "1.0"} for host, series in hosts.items()})
+        base = {"TLS_PIPELINE": str(self.pipeline), "MAYA_NO_CONSOLE_WINDOW": "1"}
+        for host, series in hosts.items():
+            with self.subTest(host=host):
+                if host != "maya":  # Maya is published by setUp.
+                    self.publish(host, "1.0", {"__init__.py": ""})
+                sync_release(host, series, self.config, {})
+                executable = self.tmp / f"{host}.exe"
+                with patch("localiser.launch.find_executable", return_value=executable), patch("subprocess.Popen") as popen:
+                    launch_host(host, series, self.config, base, show_console=True)
+                popen.assert_called_once()
+                options = popen.call_args.kwargs
+                expected_command = [str(executable)]
+                expected_env = launch_environment(host, series, self.config, base) | {
+                    "PYTHONIOENCODING": "utf-8",
+                    "PYTHONUNBUFFERED": "1",
+                }
+                if host == "maya":
+                    del expected_env["MAYA_NO_CONSOLE_WINDOW"]
+                    expected_command += ["-command", "outputWindow -show on;"]
+                self.assertEqual(popen.call_args.args[0], expected_command)
+                self.assertEqual(options.get("creationflags", 0), 0 if host == "maya" else subprocess.CREATE_NEW_CONSOLE)
+                self.assertTrue(all(options.get(stream) is None for stream in ("stdin", "stdout", "stderr")))
+                self.assertEqual(options["env"], expected_env)
+        self.assertEqual(base["MAYA_NO_CONSOLE_WINDOW"], "1")
+
     def test_the_encoding_a_caller_chose_is_kept(self):
         self.prepare()
         output = self.tmp / "enc.txt"

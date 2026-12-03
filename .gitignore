@@ -3,6 +3,7 @@ __pycache__/
 Thumbs.db
 *.egg-info/
 .venv/
+/.cache/
 /build/
 /dist/
 structure/THE-LINE/pipeline/localiser/

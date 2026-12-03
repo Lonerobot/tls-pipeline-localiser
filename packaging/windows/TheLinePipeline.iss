@@ -8,7 +8,7 @@
 #endif
 
 #ifndef AppVersion
-  #define AppVersion "0.1.7"
+  #error "AppVersion is required; build with packaging\windows\build.ps1"
 #endif
 
 [Setup]

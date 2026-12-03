@@ -8,7 +8,6 @@ import sys
 import tempfile
 import threading
 from datetime import datetime, timezone
-from importlib.metadata import version
 from pathlib import Path
 from typing import Mapping
 
@@ -44,6 +43,7 @@ from . import model
 from .icons import brand_icon, tray_icon
 from .launcher import LauncherWindow
 from .notification import ACCENT, OVERRIDE_ACCENT, NotificationManager
+from .version import __version__
 from .window import MainWindow
 
 TICK_SECONDS = 60  # how often to ask whether a check is due; cheap, it only reads the status file
@@ -115,6 +115,7 @@ class Manager(QObject):
         self._build_menu()
         self.tray.activated.connect(self._tray_activated)
         self.launcher.launchRequested.connect(self.launch)
+        self.launcher.consoleLaunchRequested.connect(lambda host, series: self.launch(host, series, show_console=True))
         self.window.status.checkRequested.connect(lambda: self.start_cycle(manual=True))
         self.window.status.syncRequested.connect(lambda: self.start_cycle(manual=True, sync=True))
         self.window.status.launchRequested.connect(self.launch)
@@ -544,7 +545,7 @@ class Manager(QObject):
             self.window.hide_progress()
         self.window.create.set_busy(False)
 
-    def launch(self, host: str, series: str):
+    def launch(self, host: str, series: str, *, show_console: bool = False):
         """Start the application with the pipeline environment (supplied to that process only), without waiting."""
         if self.root is None:
             self.window.show_error("Can't launch", self.problem)
@@ -552,7 +553,7 @@ class Manager(QObject):
         name = f"{model.display_name(host)} {series}"
         try:
             config = load_local_config(self.root / "config.json", self.environ)
-            launch_host(host, series, config, self.environ)
+            launch_host(host, series, config, self.environ, show_console=show_console)
         except (LocaliserError, OSError) as exc:
             self.window.show_error(f"Can't launch {name}", str(exc))
             return
@@ -599,16 +600,24 @@ def main(argv=None) -> int:
     app = QApplication(argv)
     apply_dark_theme(app)
     app.setApplicationName(APP_NAME)
-    app.setApplicationVersion(version("tls-pipeline-localiser"))
+    app.setApplicationVersion(__version__)
     app.setQuitOnLastWindowClosed(False)  # the tray keeps it alive
     if smoke_test:
+        expected_version = next(
+            (argument.split("=", 1)[1] for argument in argv if argument.startswith("--expected-version=")),
+            __version__,
+        )
+        if app.applicationVersion() != expected_version:
+            raise LocaliserError(
+                f"The packaged application version is {app.applicationVersion()}, expected {expected_version}"
+            )
         source = pipeline_source()
         if source is None or not (ICONS_DIR / "TheLineLogo.svg").is_file():
             raise LocaliserError("The packaged pipeline payload or logo is missing")
         with tempfile.TemporaryDirectory(prefix="theline-payload-") as directory:
             install_pipeline_code(Path(directory))
         window = MainWindow()
-        if window.settings.version_label.text() != f"Application version: {app.applicationVersion()}":
+        if window.settings.version_label.text() != f"Application version: {expected_version}":
             raise LocaliserError("The packaged settings do not show the running application version")
         return 0
     lock = acquire_single_instance()

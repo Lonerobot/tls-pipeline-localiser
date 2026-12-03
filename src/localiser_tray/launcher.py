@@ -1,9 +1,10 @@
 """The launcher: THE LINE logo and one button per application. It starts things and changes nothing."""
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QToolButton, QVBoxLayout, QWidget
 
 from localiser.hosts import HOSTS
+from localiser.launch import supports_launch_console
 
 from . import model
 from .icons import brand_icon, level_icon, logo_pixmap
@@ -22,6 +23,7 @@ class LauncherWindow(QWidget):
     """Closing it hides it: the app keeps running in the tray."""
 
     launchRequested = Signal(str, str)  # host, series
+    consoleLaunchRequested = Signal(str, str)
 
     def __init__(self):
         super().__init__()
@@ -66,6 +68,12 @@ class LauncherWindow(QWidget):
             button.setToolTip(f"Launch {model.display_name(host)} {series}")
             button.setAutoRaise(True)
             button.clicked.connect(lambda _=False, h=host, s=series: self.launchRequested.emit(h, s))
+            if supports_launch_console(host):
+                menu = QMenu(button)
+                action = menu.addAction("Launch with Console")
+                action.triggered.connect(lambda _=False, h=host, s=series: self.consoleLaunchRequested.emit(h, s))
+                button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                button.customContextMenuRequested.connect(lambda pos, b=button, m=menu: m.popup(b.mapToGlobal(pos)))
             self.row.addWidget(button)
             self.buttons[(host, series)] = button
         self.empty.setVisible(not choices)
