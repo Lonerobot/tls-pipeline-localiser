@@ -34,7 +34,7 @@ from localiser import (
     studio_entries,
 )
 from localiser.config import LocalConfig, default_pipeline_root, load_local_config, managed_repository
-from localiser.branding import Branding, BrandingLogoError, cached_branding, has_cached_branding, refresh_branding
+from localiser.branding import Branding, BrandingLogoError, cached_branding, refresh_branding
 from localiser.errors import ConfigError, LocaliserError
 from localiser.hosts import HOSTS, ICONS_DIR
 from localiser.install_code import pipeline_source
@@ -651,8 +651,7 @@ class Manager(QObject):
             try:
                 branding = refresh_branding(config, validate_logo_rendering)
             except BrandingLogoError as exc:
-                fallback = None if has_cached_branding(config) else Branding(exc.name)
-                self.brandingReady.emit(config, fallback, str(exc))
+                self.brandingReady.emit(config, Branding(exc.name), str(exc))
             except (ConfigError, OSError, UnicodeError) as exc:
                 self.brandingReady.emit(config, None, str(exc))
             except Exception as exc:  # report unexpected worker failures rather than leaving refresh stuck
@@ -671,7 +670,10 @@ class Manager(QObject):
             return
         if branding and branding.logo and studio_logo_pixmap(branding, 64, 64) is None:
             problem = "The configured studio logo could not be rendered."
-        elif branding:
+            branding = Branding(branding.name)
+        elif branding is None and problem:
+            branding = Branding(self.branding.name)
+        if branding:
             self._apply_branding(branding)
         self.branding_problem = f"Studio branding: {problem}" if problem else ""
         self._show_branding_warning()

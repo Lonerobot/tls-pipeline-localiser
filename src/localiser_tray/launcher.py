@@ -68,9 +68,7 @@ class LauncherWindow(QWidget):
         name = branding.name if branding else "THE LINE"
         self.setWindowTitle(f"{name} Launcher")
         self.setWindowIcon(brand_icon(branding))
-        logo = studio_logo_pixmap(branding, CONTENT_WIDTH, 80) if branding else logo_pixmap(CONTENT_WIDTH)
-        if branding and branding.name == "THE LINE" and not branding.logo:
-            logo = logo_pixmap(CONTENT_WIDTH)
+        logo = studio_logo_pixmap(branding, CONTENT_WIDTH, 80) or logo_pixmap(CONTENT_WIDTH)
         self.logo.clear()
         if logo is not None:
             self.logo.setPixmap(logo)

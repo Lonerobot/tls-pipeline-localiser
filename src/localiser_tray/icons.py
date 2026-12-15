@@ -55,10 +55,11 @@ def level_icon(level: str, badge: bool = True) -> QIcon:
 
 
 def brand_icon(branding=None) -> QIcon:
-    """The THE LINE badge in the brand colours, with no border, for windows and popups."""
+    """The studio logo, or the bundled THE LINE logo, for windows and popups."""
     icon = QIcon()
     for size in (16, 24, 32, 48, 64, 128):
         logo = studio_logo_pixmap(branding, size, size) if branding else None
+        logo = logo or logo_pixmap(size)
         initials = "".join(word[0] for word in branding.name.split()[:2]).upper() if branding else "TL"
         icon.addPixmap(logo or _pixmap(BRAND_BACKGROUND, size, True, border=False, text_colour=BRAND_FOREGROUND,
                                      text=initials))

@@ -131,14 +131,16 @@ class TrayAppTests(WorkstationTestCase):
         error.assert_called_once()
         self.assertFalse((destination / "config.json").exists())
 
-    def test_png_logo_is_shown_and_bad_replacement_keeps_last_good_branding(self):
+    def test_bad_replacement_uses_default_logo_instead_of_cached_studio_logo(self):
         from PySide6.QtGui import QImage
+        from localiser.branding import Branding, cached_branding
+        from localiser_tray.icons import logo_pixmap
+        from localiser_tray.launcher import CONTENT_WIDTH
 
         image = QImage(20, 10, QImage.Format.Format_ARGB32)
         image.fill(0xff00ff00)
         logo = self.repo / "logo.png"
         self.assertTrue(image.save(str(logo)))
-        original = logo.read_bytes()
         document = json.loads((self.repo / "config.json").read_text(encoding="utf-8"))
         document["studio"] = {"name": "Image Studio", "logo": "logo.png"}
         (self.repo / "config.json").write_text(json.dumps(document), encoding="utf-8")
@@ -150,20 +152,72 @@ class TrayAppTests(WorkstationTestCase):
         logo.write_bytes(b"\x89PNG\r\n\x1a\nnot an image")
         manager.refresh_branding()
         self.wait_for(lambda: not manager._branding_inflight)
-        self.assertEqual(manager.branding.name, "Image Studio")
+        self.assertEqual(manager.branding, Branding("Image Studio"))
         self.assertIn("logo", manager.branding_problem)
-        from localiser.branding import cached_branding
-        self.assertEqual(cached_branding(manager.config).logo, original)
+        self.assertEqual(cached_branding(manager.config), Branding("Image Studio"))
+        self.assertEqual(manager.launcher.logo.pixmap().toImage(), logo_pixmap(CONTENT_WIDTH).toImage())
 
-    def test_missing_first_logo_shows_studio_name_and_warning(self):
+    def test_missing_legacy_logo_uses_default_without_a_warning(self):
+        from localiser_tray.icons import logo_pixmap
+        from localiser_tray.launcher import CONTENT_WIDTH
+
         document = json.loads((self.repo / "config.json").read_text(encoding="utf-8"))
         document["studio"] = {"name": "New Studio", "logo": "missing.svg"}
         (self.repo / "config.json").write_text(json.dumps(document), encoding="utf-8")
         self.write_local()
         manager = self.make_manager()
         self.wait_for(lambda: not manager.busy and not manager._branding_inflight)
-        self.assertEqual(manager.launcher.logo.text(), "New Studio")
-        self.assertIn("logo", manager.window.settings.warning.text())
+        self.assertEqual(manager.branding.name, "New Studio")
+        self.assertEqual(manager.branding_problem, "")
+        self.assertEqual(manager.launcher.logo.pixmap().toImage(), logo_pixmap(CONTENT_WIDTH).toImage())
+
+    def test_removing_a_cached_logo_restores_the_default(self):
+        from PySide6.QtGui import QIcon
+        from localiser.branding import Branding, cached_branding
+        from localiser_tray.icons import logo_pixmap
+        from localiser_tray.launcher import CONTENT_WIDTH
+
+        logo = self.repo / "logo.svg"
+        logo.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16">'
+                        '<rect width="32" height="16" fill="red"/></svg>', encoding="utf-8")
+        document = json.loads((self.repo / "config.json").read_text(encoding="utf-8"))
+        document["studio"] = {"name": "Example Studio", "logo": "logo.svg"}
+        (self.repo / "config.json").write_text(json.dumps(document), encoding="utf-8")
+        self.write_local()
+        manager = self.make_manager()
+        self.wait_for(lambda: not manager.busy and not manager._branding_inflight)
+        self.assertIsNotNone(manager.branding.logo)
+        logo.unlink()
+        manager.refresh_branding()
+        self.wait_for(lambda: not manager._branding_inflight)
+        self.assertEqual(manager.branding, Branding("Example Studio"))
+        self.assertEqual(cached_branding(manager.config), Branding("Example Studio"))
+        self.assertEqual(manager.branding_problem, "")
+        self.assertEqual(manager.launcher.logo.pixmap().toImage(), logo_pixmap(CONTENT_WIDTH).toImage())
+        self.assertEqual(manager.window.windowIcon().pixmap(32).toImage(),
+                         QIcon(logo_pixmap(128)).pixmap(32).toImage())
+        logo.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"/>', encoding="utf-8")
+        manager.refresh_branding()
+        self.wait_for(lambda: not manager._branding_inflight)
+        self.assertIsNotNone(manager.branding.logo)
+
+    def test_repository_error_clears_the_displayed_logo_and_reports_the_error(self):
+        from localiser.branding import Branding
+        from localiser_tray.icons import logo_pixmap
+        from localiser_tray.launcher import CONTENT_WIDTH
+
+        logo = self.repo / "logo.svg"
+        logo.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"/>', encoding="utf-8")
+        self.write_local()
+        manager = self.make_manager()
+        self.wait_for(lambda: not manager.busy and not manager._branding_inflight)
+        self.assertIsNotNone(manager.branding.logo)
+        with patch.object(self.app, "refresh_branding", side_effect=OSError("repository unavailable")):
+            manager.refresh_branding()
+            self.wait_for(lambda: not manager._branding_inflight)
+        self.assertEqual(manager.branding, Branding("THE LINE"))
+        self.assertIn("repository unavailable", manager.branding_problem)
+        self.assertEqual(manager.launcher.logo.pixmap().toImage(), logo_pixmap(CONTENT_WIDTH).toImage())
 
     def test_svg_logo_is_rendered(self):
         logo = self.repo / "logo.svg"

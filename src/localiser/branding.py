@@ -61,8 +61,17 @@ def repository_logos(folder: Path) -> list[Path]:
     )
 
 
+def _cache_branding(config: LocalConfig, branding: Branding) -> None:
+    document = {
+        "name": branding.name,
+        "logo": base64.b64encode(branding.logo).decode("ascii") if branding.logo else None,
+        "format": branding.logo_format,
+    }
+    atomic_write_text(_cache_path(config), json.dumps(document) + "\n")
+
+
 def refresh_branding(config: LocalConfig, validate_rendering=None) -> Branding:
-    """Fetch and atomically cache a complete branding snapshot; errors leave the old snapshot intact."""
+    """Fetch and cache branding, clearing a stale logo when its replacement is invalid."""
     repository = as_repository(config.remote_repository)
     studio = parse_studio_config(repository.read_text("config.json")).studio
     data = None
@@ -74,15 +83,19 @@ def refresh_branding(config: LocalConfig, validate_rendering=None) -> Branding:
                 raise ConfigError("repository must contain at most one PNG or SVG logo")
             logo = logos[0].name if logos else studio.logo
             if logo:
-                data = repository.read_bytes(logo, MAX_LOGO_BYTES)
-                kind = validate_logo(data, Path(logo).suffix)
-                if validate_rendering is not None:
-                    validate_rendering(data, kind)
+                try:
+                    data = repository.read_bytes(logo, MAX_LOGO_BYTES)
+                except FileNotFoundError:
+                    pass
+                else:
+                    kind = validate_logo(data, Path(logo).suffix)
+                    if validate_rendering is not None:
+                        validate_rendering(data, kind)
         except (OSError, ConfigError) as exc:
+            _cache_branding(config, Branding(studio.name))
             raise BrandingLogoError(studio.name, f"studio logo: {exc}") from exc
     branding = Branding(studio.name, data, kind)
-    document = {"name": branding.name, "logo": base64.b64encode(data).decode("ascii") if data else None, "format": kind}
-    atomic_write_text(_cache_path(config), json.dumps(document) + "\n")
+    _cache_branding(config, branding)
     return branding
 
 

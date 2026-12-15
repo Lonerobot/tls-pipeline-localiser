@@ -64,7 +64,7 @@ class StudioConfigTests(WorkstationTestCase):
             with self.subTest(studio=studio), self.assertRaises(ConfigError):
                 parse_studio_config(json.dumps({"schema_version": 1, "hosts": {}, "studio": studio}))
 
-    def test_branding_cache_is_complete_offline_and_scoped_to_the_repository(self):
+    def test_branding_cache_clears_invalid_logos_and_is_scoped_to_the_repository(self):
         logo = b'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"/>'
         (self.repo / "My Studio.SVG").write_bytes(logo)
         document = self.stored()
@@ -74,14 +74,14 @@ class StudioConfigTests(WorkstationTestCase):
         (self.repo / "second.png").write_bytes(b"other")
         with self.assertRaises(BrandingLogoError):
             refresh_branding(self.config)
-        self.assertEqual(cached_branding(self.config), Branding("Example Studio", logo, "svg"))
+        self.assertEqual(cached_branding(self.config), Branding("Example Studio"))
         other = replace(self.config, remote_repository=self.tmp / "another")
         self.assertEqual(cached_branding(other), Branding())
         (self.repo / "second.png").unlink()
         (self.repo / "My Studio.SVG").write_bytes(b"invalid")
         with self.assertRaises(BrandingLogoError):
             refresh_branding(self.config)
-        self.assertEqual(cached_branding(self.config).name, "Example Studio")
+        self.assertEqual(cached_branding(self.config), Branding("Example Studio"))
         (self.repo / "My Studio.SVG").unlink()
         self.assertEqual(refresh_branding(self.config), Branding("Example Studio"))
 
