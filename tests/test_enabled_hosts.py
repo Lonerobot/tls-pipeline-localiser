@@ -89,20 +89,27 @@ class DetectionTests(WorkstationTestCase):
         pf = self.tmp / "Program Files"
         for folder in (
             "Autodesk/Maya2022", "Autodesk/Maya2026", "Autodesk/MayaUSD", "Autodesk/Maya2025",
+            "Autodesk/3ds Max 2024", "Autodesk/3ds Max 2025", "Autodesk/3ds Max 2027",
             "Nuke15.1v2", "Nuke15.1v10", "Nuke17.0v3", "NukeStudio", "Blender Foundation/Blender 4.2",
             "Blender Foundation/Blender 5.2", "Blender Foundation/Blender 10.1", "Blender Foundation/Blender Launcher",
+            "Toon Boom Animation/Toon Boom Harmony 24 Premium",
+            "Toon Boom Animation/Toon Boom Harmony 25.2 Premium",
+            "Toon Boom Animation/Toon Boom Harmony 25.10 Premium",
+            "Toon Boom Animation/Toon Boom Harmony 25.2 Premium Extras",
         ):
             (pf / folder).mkdir(parents=True)
         self.assertEqual(detect_installed_series("maya", [pf]), ["2022", "2025", "2026"])
+        self.assertEqual(detect_installed_series("max", [pf]), ["2025", "2027"])
         self.assertEqual(detect_installed_series("nuke", [pf]), ["15.1", "17.0"])
         self.assertEqual(detect_installed_series("blender", [pf]), ["4.2", "5.2", "10.1"])  # numeric, not text, order
+        self.assertEqual(detect_installed_series("harmony", [pf]), ["24", "25.2", "25.10"])
 
     def test_missing_roots_and_unknown_hosts_find_nothing(self):
         self.assertEqual(detect_installed_series("maya", [self.tmp / "nowhere"]), [])
         self.assertEqual(detect_installed_series("houdini", [self.tmp]), [])
 
-    def test_the_registry_covers_the_three_hosts_with_their_publish_defaults(self):
-        self.assertEqual(set(HOSTS), {"maya", "nuke", "blender"})
+    def test_the_registry_covers_supported_hosts_with_their_publish_defaults(self):
+        self.assertEqual(set(HOSTS), {"max", "maya", "nuke", "blender", "harmony"})
         self.assertEqual((HOSTS["blender"].python_root, HOSTS["blender"].shared_destination), ("startup", "modules"))
         self.assertEqual((HOSTS["maya"].python_root, HOSTS["maya"].shared_destination), (".", "."))
 

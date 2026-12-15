@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Mapping
 
 from PySide6.QtCore import QLockFile, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QAction, QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from localiser import (
@@ -34,13 +34,16 @@ from localiser import (
     studio_entries,
 )
 from localiser.config import LocalConfig, default_pipeline_root, load_local_config, managed_repository
+from localiser.branding import Branding, BrandingLogoError, cached_branding, has_cached_branding, refresh_branding
 from localiser.errors import ConfigError, LocaliserError
 from localiser.hosts import HOSTS, ICONS_DIR
 from localiser.install_code import pipeline_source
 from localiser.launch import launch_host
+from localiser.studio import create_studio_repository
 
 from . import model
-from .icons import brand_icon, tray_icon
+from .blueprint import blueprint_sources
+from .icons import brand_icon, level_icon, studio_logo_pixmap, tray_icon, validate_logo_rendering
 from .launcher import LauncherWindow
 from .notification import ACCENT, OVERRIDE_ACCENT, NotificationManager
 from .version import __version__
@@ -94,12 +97,17 @@ class Manager(QObject):
     releasesReady = Signal(str, list)  # host, its ReleaseChoices
     studioReady = Signal(object, object)  # the studio config's entries (a dict keyed by tuples), (can it be edited, why not)
     studioWritten = Signal(bool, str)  # whether a studio change worked, and what to tell the user
+    brandingReady = Signal(object, object, str)
 
     def __init__(self, environ: Mapping[str, str] | None = None):
         super().__init__()
         self.environ = dict(os.environ if environ is None else environ)
         self.config: LocalConfig | None = None
+        self.branding = Branding()
+        self.branding_problem = ""
+        self._branding_inflight = False
         self.problem = ""
+        self.settings_warning = ""
         self.root: Path | None = None
         self.busy = False
         self.creating = False
@@ -122,6 +130,7 @@ class Manager(QObject):
         self.window.status.overrideRequested.connect(self.change_override)
         self.window.create.createRequested.connect(self.create_bundle)
         self.window.settings.saveRequested.connect(self.save_settings)
+        self.window.create.createRepositoryRequested.connect(self.create_repository)
         self.window.on_revert(self.reload)
         self.cycleFinished.connect(self._finished)
         self.cycleFailed.connect(self._failed)
@@ -135,6 +144,7 @@ class Manager(QObject):
         self.releasesReady.connect(self._releases_ready)
         self.studioReady.connect(self._studio_ready)
         self.studioWritten.connect(self._studio_written)
+        self.brandingReady.connect(self._branding_ready)
         self.window.adminChanged.connect(self._admin_changed)
         self.window.status.studioReleaseRequested.connect(self.change_studio_release)
         self.window.create.hostChanged.connect(self.refresh_releases)
@@ -145,7 +155,10 @@ class Manager(QObject):
 
     def _build_menu(self):
         menu = QMenu()
-        launcher = menu.addAction("Launcher", self.launcher.bring_to_front)
+        self.host_actions = {}
+        self.host_separator = menu.addSeparator()
+        self.host_separator.setVisible(False)
+        launcher = menu.addAction("Launcher", self._show_launcher)
         font = launcher.font()
         font.setBold(True)
         launcher.setFont(font)
@@ -158,7 +171,32 @@ class Manager(QObject):
         menu.addAction("Settings...", self.open_settings)
         menu.addAction("Quit", QApplication.quit)
         self.menu = menu
+        menu.aboutToShow.connect(self._refresh_launcher)
         self.tray.setContextMenu(menu)
+
+    def _refresh_launcher(self):
+        choices = model.launcher_choices(self.config)
+        overrides = read_overrides(self.config) if self.config else {}
+        self.launcher.show_choices(choices, overrides)
+        for action in self.host_actions.values():
+            self.menu.removeAction(action)
+            action.deleteLater()
+        self.host_actions = {}
+        for host, series in choices:
+            info = HOSTS.get(host)
+            icon = QIcon(str(info.icon)) if info and info.icon else level_icon(model.LEVEL_IDLE)
+            action = QAction(icon, f"Run {model.display_name(host)} {series}", self.menu)
+            override = overrides.get(f"{host}/{series}")
+            action.setToolTip(f"Override: {override}" if override else f"Launch {model.display_name(host)} {series}")
+            action.triggered.connect(lambda _=False, h=host, s=series: self.launch(h, s))
+            self.menu.insertAction(self.host_separator, action)
+            self.host_actions[(host, series)] = action
+        self.host_separator.setVisible(bool(choices))
+
+    def _show_launcher(self):
+        self._refresh_launcher()
+        self.menu.close()
+        self.launcher.bring_to_front()
 
     def start(self, show_window: bool = False):
         self.reload()
@@ -202,13 +240,17 @@ class Manager(QObject):
             warning = install_problem
         elif self.config and not (self.root / "bootstrap").is_dir():
             warning = f"The pipeline files are missing from {self.root}; applications can't load it until it is installed."
+        self.settings_warning = warning
         self.window.settings.load(self.config, model.host_choices(self.config), warning)
+        self._load_branding()
+        if self.config:
+            self.refresh_branding()
         if self.config:
             try:
                 clean_legacy_dev_copies(self.config)  # throwaway copies older versions made at every start
             except OSError:
                 pass
-        self.launcher.show_choices(model.launcher_choices(self.config))
+        self._refresh_launcher()
         self._show_last_status()
 
     def _show_last_status(self):
@@ -251,6 +293,7 @@ class Manager(QObject):
             if manual:
                 self.window.show_settings()
             return
+        self.refresh_branding()
         self._syncing = sync
         self._set_busy(True)
 
@@ -285,25 +328,26 @@ class Manager(QObject):
         text = f"{verb} {label} ({min(done + 1, total)} of {total})" if done < total else f"{label}..."
         self.window.show_progress(text, done, total)
         self.status_action.setText(text)
-        self.tray.setToolTip(f"{APP_NAME}\n{text}")
+        self.tray.setToolTip(f"{self.app_name}\n{text}")
 
     # results -------------------------------------------------------------------------------------
 
     def _finished(self, result, manual: bool):
         self._set_busy(False)
         self.reload_config_only()
+        self._refresh_launcher()
         self.window.status.show_entries(result.entries, datetime.now(timezone.utc), *self._override_view())
         self.refresh_releases()
         self._set_level(*model.overall(result.entries))
         if result.changes:
-            self.notify(APP_NAME, model.change_message(result.changes), duration=10000)
+            self.notify(self.app_name, model.change_message(result.changes), duration=10000)
         elif result.level == model.LEVEL_UPDATE:
             waiting = frozenset((e.host, e.series, e.target) for e in result.entries if model.needs_sync(e))
             if waiting not in self._notified:  # once per set of updates, not on every check
                 self._notified.add(waiting)
-                self.notify(APP_NAME, self.summary, duration=8000)
+                self.notify(self.app_name, self.summary, duration=8000)
         elif manual and result.level == model.LEVEL_OK:
-            self.notify(APP_NAME, self.summary)
+            self.notify(self.app_name, self.summary)
 
     def _failed(self, message: str, manual: bool):
         self._set_busy(False)
@@ -319,18 +363,13 @@ class Manager(QObject):
 
     def _set_level(self, level: str, summary: str):
         self.level, self.summary = level, summary
-        self.tray.setIcon(tray_icon(level))
-        self.tray.setToolTip(f"{APP_NAME}\n{summary}")
+        self.tray.setIcon(tray_icon(level, self.branding))
+        self.tray.setToolTip(f"{self.app_name}\n{summary}")
         self.status_action.setText(summary)
 
     def _tray_activated(self, reason):
-        if reason in (QSystemTrayIcon.ActivationReason.DoubleClick, QSystemTrayIcon.ActivationReason.Trigger):
-            # Tray callbacks can arrive without Qt receiving the corresponding key events.
-            if QApplication.queryKeyboardModifiers() & Qt.KeyboardModifier.ShiftModifier:
-                self.window.set_admin(False)
-                self.window.show_settings()
-            else:
-                self.launcher.bring_to_front()
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self._show_launcher()
 
     # launching, overrides and creating bundles --------------------------------------------------
 
@@ -345,6 +384,7 @@ class Manager(QObject):
         self.window.status.show_entries(
             self.window.status.entries, self.window.status.checked_at, *self._override_view()
         )
+        self._refresh_launcher()
 
     def create_bundle(self, request: dict):
         """Make a bundle in the dev folder, off the UI thread, and say where it is when it's done."""
@@ -365,11 +405,15 @@ class Manager(QObject):
                 if "release" in request:
                     if not request["release"]:
                         raise ConfigError("Choose the published release to start from.")
-                elif not request.get("source"):
+                elif not request.get("blueprint") and not request.get("source"):
                     raise ConfigError("Choose the bundle source folder to start from.")
+                source, shared = (
+                    blueprint_sources(request["host"]) if request.get("blueprint")
+                    else (request.get("source"), request.get("shared", ()))
+                )
                 folder = clone_bundle(
                     config, request["host"], request["tag"], release=request.get("release"),
-                    source=request.get("source"), shared=request.get("shared", ()), unzip=request.get("unzip", False),
+                    source=source, shared=shared, unzip=request.get("unzip", False),
                 )
             except ZippedSourceError as exc:  # not a failure: ask whether to unzip it
                 self.zipFound.emit(request, str(exc))
@@ -568,9 +612,95 @@ class Manager(QObject):
 
     def notify(self, title: str, message: str = "", icon=None, duration: int = 4000, accent: str = ACCENT):
         """A popup above the taskbar; with no icon given it carries the pipeline's own."""
-        self.notifications.show(title, message, icon if icon is not None else brand_icon(), duration, accent)
+        self.notifications.show(title, message, icon if icon is not None else brand_icon(self.branding), duration, accent)
 
     # settings ------------------------------------------------------------------------------------
+
+    @property
+    def app_name(self):
+        return f"{self.branding.name} Pipeline"
+
+    def _apply_branding(self, branding):
+        self.branding = branding
+        self.window.set_branding(branding)
+        self.launcher.set_branding(branding)
+        self._set_level(self.level, self.summary)
+
+    def _load_branding(self):
+        self.branding_problem = ""
+        try:
+            branding = cached_branding(self.config) if self.config else Branding()
+        except (ConfigError, OSError) as exc:
+            branding = Branding()
+            self.branding_problem = f"Studio branding cache: {exc}"
+        self._apply_branding(branding)
+        self._show_branding_warning()
+
+    def _show_branding_warning(self):
+        warning = "\n".join(part for part in (self.settings_warning, self.branding_problem) if part)
+        self.window.settings.warning.setText(warning)
+        self.window.settings.warning.setVisible(bool(warning))
+
+    def refresh_branding(self):
+        if self.config is None or self._branding_inflight:
+            return
+        config = self.config
+        self._branding_inflight = True
+
+        def work():
+            try:
+                branding = refresh_branding(config, validate_logo_rendering)
+            except BrandingLogoError as exc:
+                fallback = None if has_cached_branding(config) else Branding(exc.name)
+                self.brandingReady.emit(config, fallback, str(exc))
+            except (ConfigError, OSError, UnicodeError) as exc:
+                self.brandingReady.emit(config, None, str(exc))
+            except Exception as exc:  # report unexpected worker failures rather than leaving refresh stuck
+                self.brandingReady.emit(config, None, f"unexpected error: {exc}")
+            else:
+                self.brandingReady.emit(config, branding, "")
+
+        threading.Thread(target=work, name="pipeline-branding", daemon=True).start()
+
+    def _branding_ready(self, config, branding, problem):
+        self._branding_inflight = False
+        if self.config is None:
+            return
+        if (config.remote_repository, config.bundle_repository) != (self.config.remote_repository, self.config.bundle_repository):
+            self.refresh_branding()
+            return
+        if branding and branding.logo and studio_logo_pixmap(branding, 64, 64) is None:
+            problem = "The configured studio logo could not be rendered."
+        elif branding:
+            self._apply_branding(branding)
+        self.branding_problem = f"Studio branding: {problem}" if problem else ""
+        self._show_branding_warning()
+
+    def create_repository(self, folder: str, name: str, logo: str):
+        if self.root is None:
+            self.window.show_error("Can't create repository", self.problem)
+            return
+        if managed_repository(self.environ):
+            self.window.show_error("Can't create repository", "The repository is controlled by your organisation.")
+            return
+        if not folder:
+            self.window.show_error("Can't create repository", "Choose a repository folder.")
+            return
+        try:
+            path = create_studio_repository(Path(folder), name, Path(logo) if logo else None, validate_logo_rendering)
+        except (ConfigError, OSError) as exc:
+            self.window.show_error("Can't create repository", str(exc))
+            return
+        hosts, other = self.window.settings.values()
+        other["remote_repository"] = str(path.parent)
+        try:
+            apply_hosts(self.root, hosts, other, self.environ)
+        except (LocaliserError, OSError) as exc:
+            self.window.show_error("Repository created, but settings could not be saved", f"{path} was created. {exc}")
+            return
+        self.reload()
+        self.window.create.show_result(True, f"Created repository: {path}", path.parent)
+        self.start_cycle(manual=True, sync=True)
 
     def save_settings(self, hosts: dict, other: dict):
         """Write the config and the per-application entries in one step, then update straight away."""
@@ -614,6 +744,8 @@ def main(argv=None) -> int:
         source = pipeline_source()
         if source is None or not (ICONS_DIR / "TheLineLogo.svg").is_file():
             raise LocaliserError("The packaged pipeline payload or logo is missing")
+        for host in HOSTS:
+            blueprint_sources(host)
         with tempfile.TemporaryDirectory(prefix="theline-payload-") as directory:
             install_pipeline_code(Path(directory))
         window = MainWindow()

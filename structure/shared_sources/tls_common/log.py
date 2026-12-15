@@ -32,6 +32,12 @@ FORMAT = "[%(name)s][%(levelname)s] %(message)s"
 FILE_FORMAT = "[%(asctime)s][%(name)s][%(levelname)s] %(message)s"
 
 
+class StudioFormatter(logging.Formatter):
+    def format(self, record):
+        studio = os.environ.get("TLS_PIPELINE_STUDIO_NAME", "").strip() or "THE LINE"
+        return "[{}]{}".format(studio, super().format(record))
+
+
 def _level_from_environment():
     text = os.environ.get(LEVEL_VARIABLE, "").strip()
     if text.isdigit():
@@ -47,7 +53,7 @@ def _root(make_handler):
         root.propagate = False
         root.setLevel(_level_from_environment() or DEFAULT_LEVEL)
         handler = make_handler()
-        handler.setFormatter(logging.Formatter(FORMAT))
+        handler.setFormatter(StudioFormatter(FORMAT))
         root.addHandler(handler)
         root._tls_configured = True
         path = os.environ.get(FILE_VARIABLE, "").strip()
@@ -65,7 +71,7 @@ def _add_file_handler(root, path, level):
     os.makedirs(os.path.dirname(target), exist_ok=True)
     handler = logging.FileHandler(target, encoding="utf-8")
     handler.setLevel(level)
-    handler.setFormatter(logging.Formatter(FILE_FORMAT))
+    handler.setFormatter(StudioFormatter(FILE_FORMAT))
     root.addHandler(handler)
     return handler
 

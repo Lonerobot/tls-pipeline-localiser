@@ -29,13 +29,18 @@ class FindExecutableTests(WorkstationTestCase):
 
     def test_each_host_has_its_program_in_its_own_layout(self):
         touch(self.roots[0] / "Autodesk" / "Maya2026" / "bin" / "maya.exe")
+        touch(self.roots[0] / "Autodesk" / "3ds Max 2027" / "3dsmax.exe")
         touch(self.roots[0] / "Nuke17.0v3" / "Nuke17.0.exe")
         touch(self.roots[0] / "Blender Foundation" / "Blender 5.2" / "blender.exe")
+        harmony = self.roots[0] / "Toon Boom Animation" / "Toon Boom Harmony 25.2 Premium" / "win64" / "bin" / "HarmonyPremium.exe"
+        touch(harmony)
         found = {host: find_executable(host, series, self.roots) for host, series in
-                 (("maya", "2026"), ("nuke", "17.0"), ("blender", "5.2"))}
+                 (("maya", "2026"), ("max", "2027"), ("nuke", "17.0"), ("blender", "5.2"), ("harmony", "25.2"))}
         self.assertEqual(found["maya"], self.roots[0] / "Autodesk" / "Maya2026" / "bin" / "maya.exe")
+        self.assertEqual(found["max"], self.roots[0] / "Autodesk" / "3ds Max 2027" / "3dsmax.exe")
         self.assertEqual(found["nuke"], self.roots[0] / "Nuke17.0v3" / "Nuke17.0.exe")
         self.assertEqual(found["blender"], self.roots[0] / "Blender Foundation" / "Blender 5.2" / "blender.exe")
+        self.assertEqual(found["harmony"], harmony)
 
     def test_the_newest_patch_build_of_a_series_is_used(self):
         for build in ("v2", "v10", "v9"):
@@ -66,7 +71,7 @@ class LaunchTests(WorkstationTestCase):
         return sync_release("maya", SERIES, self.config, {})
 
     def prepare_harmony(self):
-        self.publish("harmony", "1.0", {"__init__.py": ""})
+        self.publish("harmony", "1.0", {"scripts/tool.js": "function tool() {}\n"})
         self.write_studio_config({"harmony": {"24": "1.0"}})
         sync_release("harmony", "24", self.config, {})
         home = self.tmp / "Python39"
@@ -80,7 +85,10 @@ class LaunchTests(WorkstationTestCase):
         standard = local / "Programs" / "Python" / "Python39"
         standard.parent.mkdir(parents=True)
         home.rename(standard)
-        base = {"TLS_PIPELINE": str(self.pipeline), "LOCALAPPDATA": str(local), "PATH": "existing"}
+        base = {
+            "TLS_PIPELINE": str(self.pipeline), "LOCALAPPDATA": str(local), "PATH": "existing",
+            "TOONBOOM_GLOBAL_SCRIPT_LOCATION": "previous script directory",
+        }
         before = dict(base)
         with patch("localiser.python_runtime._registered_python_homes", return_value=[]), patch(
             "localiser.python_runtime.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "3.9:64\n", "")
@@ -89,8 +97,50 @@ class LaunchTests(WorkstationTestCase):
         self.assertEqual(probe.call_args.args[0][:3], [str(standard / "python.exe"), "-I", "-S"])
         self.assertEqual(env["PYTHON_LIB_PATH"], str(standard))
         self.assertEqual(env["PATH"], str(standard) + os.pathsep + "existing")
-        self.assertEqual(env["TOONBOOM_GLOBAL_SCRIPT_LOCATION"], str(self.pipeline / "bootstrap" / "harmony"))
+        self.assertEqual(env["TOONBOOM_GLOBAL_SCRIPT_LOCATION"], str(self.data / "hosts" / "harmony" / "1.0" / "scripts"))
+        self.assertTrue(os.path.isfile(os.path.join(env["TOONBOOM_GLOBAL_SCRIPT_LOCATION"], "tool.js")))
         self.assertEqual(base, before)
+
+    def test_harmony_dev_source_exposes_its_scripts_and_identity_without_copying(self):
+        home = self.prepare_harmony()
+        source = self.tmp / "harmony-dev"
+        touch(source / "scripts" / "dev.js")
+        base = {
+            "TLS_PIPELINE": str(self.pipeline), "TLS_PIPELINE_HARMONY_SOURCE": str(source),
+            "TLS_PIPELINE_HARMONY": "stale bundle", "TLS_PIPELINE_HARMONY_MODE": "studio",
+        }
+        before = dict(base)
+        with patch("localiser.launch.find_python_home", return_value=home):
+            env = launch_environment("harmony", "24", self.config, base)
+        self.assertEqual(env["TOONBOOM_GLOBAL_SCRIPT_LOCATION"], str(source / "scripts"))
+        self.assertEqual(env["TLS_PIPELINE_HARMONY"], str(source))
+        self.assertEqual(env["TLS_PIPELINE_HARMONY_MODE"], "dev")
+        self.assertEqual(env["TLS_PIPELINE_HARMONY_RELEASE"], "dev-harmony-dev")
+        self.assertFalse((self.data / "dev").exists())
+        self.assertEqual(base, before)
+
+    def test_harmony_pin_keeps_native_scripts_on_the_pinned_release(self):
+        home = self.prepare_harmony()
+        self.publish("harmony", "2.0", {"scripts/new.js": ""})
+        self.write_studio_config({"harmony": {"24": "2.0"}})
+        sync_release("harmony", "24", self.config, {})
+        with patch("localiser.launch.find_python_home", return_value=home):
+            env = launch_environment("harmony", "24", self.config, {
+                "TLS_PIPELINE": str(self.pipeline), "TLS_PIPELINE_HARMONY_BUNDLE": "1.0",
+            })
+        self.assertEqual(env["TOONBOOM_GLOBAL_SCRIPT_LOCATION"], str(self.data / "hosts" / "harmony" / "1.0" / "scripts"))
+        self.assertEqual(env["TLS_PIPELINE_HARMONY_RELEASE"], "1.0")
+        self.assertEqual(env["TLS_PIPELINE_HARMONY_MODE"], "pinned")
+
+    def test_harmony_bundle_without_scripts_stops_launch_instead_of_using_an_empty_bootstrap(self):
+        home = self.prepare_harmony()
+        self.publish("harmony", "missing", {"notes.txt": ""})
+        self.write_studio_config({"harmony": {"24": "missing"}})
+        sync_release("harmony", "24", self.config, {})
+        with patch("localiser.launch.find_python_home", return_value=home), patch("localiser.launch.subprocess.Popen") as popen:
+            with self.assertRaisesRegex(LocaliserError, r"Harmony.*scripts"):
+                launch_host("harmony", "24", self.config, {"TLS_PIPELINE": str(self.pipeline)}, ["HarmonyPremium.exe"])
+        popen.assert_not_called()
 
     def test_harmony_local_python_override_wins_over_the_inherited_environment(self):
         home = self.prepare_harmony()

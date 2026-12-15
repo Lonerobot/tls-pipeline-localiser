@@ -7,14 +7,72 @@ replaces the file atomically. Edits are rare, so there is no locking beyond that
 """
 import json
 import os
+import uuid
 from pathlib import Path
 
+from .branding import MAX_LOGO_BYTES, repository_logos, validate_logo
 from .config import LocalConfig, parse_studio_config, validate_host, validate_id, validate_series
 from .errors import ConfigError
 from .fsutil import atomic_write_text
+from .repository import FolderRepository
 
 STUDIO_FILE = "config.json"
 SCHEMA_VERSION = 1
+
+
+def create_studio_repository(folder: Path, name: str, logo: Path | None = None, validate_rendering=None) -> Path:
+    """Create a shared config without ever replacing an existing config or logo."""
+    folder = Path(folder).absolute()
+    document = {"schema_version": SCHEMA_VERSION, "studio": name, "hosts": {}}
+    data = None
+    target_logo = None
+    if logo is not None:
+        logo = Path(logo)
+        with logo.open("rb") as source:
+            data = source.read(MAX_LOGO_BYTES + 1)
+        kind = validate_logo(data, logo.suffix)
+        if validate_rendering is not None:
+            validate_rendering(data, kind)
+        target_logo = folder / logo.name
+    text = json.dumps(document, indent=4) + "\n"
+    parse_studio_config(text)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / STUDIO_FILE
+    if path.exists():
+        raise ConfigError(f"studio config already exists: {path}")
+    existing_logos = repository_logos(folder)
+    if len(existing_logos) > 1:
+        raise ConfigError("repository must contain at most one PNG or SVG logo")
+    if existing_logos:
+        if target_logo is not None and existing_logos[0].resolve() != logo.resolve():
+            raise ConfigError("repository already contains a PNG or SVG logo")
+        existing_data = FolderRepository(folder).read_bytes(existing_logos[0].name, MAX_LOGO_BYTES)
+        kind = validate_logo(existing_data, existing_logos[0].suffix)
+        if validate_rendering is not None:
+            validate_rendering(existing_data, kind)
+        target_logo = None
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    logo_created = False
+    try:
+        if target_logo is not None and data is not None:
+            with target_logo.open("xb") as sink:
+                logo_created = True
+                sink.write(data)
+        temporary.write_text(text, encoding="utf-8")
+        try:
+            if os.name == "nt":
+                os.rename(temporary, path)  # Windows rename fails rather than replacing an existing file.
+            else:
+                os.link(temporary, path)
+        except FileExistsError:
+            raise ConfigError(f"studio config already exists: {path}") from None
+    except BaseException:
+        if logo_created and target_logo is not None:
+            target_logo.unlink(missing_ok=True)
+        raise
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
 
 
 def studio_file(config: LocalConfig) -> Path:

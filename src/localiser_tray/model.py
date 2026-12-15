@@ -110,7 +110,8 @@ def overall(entries: list) -> tuple[str, str]:
         return LEVEL_UPDATE, f"{waiting} update(s) ready to install"
     empty = states.count(NO_BUNDLE)
     if empty:
-        return LEVEL_UPDATE, f"{empty} application(s) have no studio bundle selected"
+        subject = "application has" if empty == 1 else "applications have"
+        return LEVEL_UPDATE, f"{empty} {subject} no studio bundle selected"
     return LEVEL_OK, "Pipeline is up to date"
 
 

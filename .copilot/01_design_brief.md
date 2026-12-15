@@ -1,5 +1,7 @@
 # 01 — Design Brief: Pipeline Localiser
 
+This is a historical planning and research document, not the current system specification. The source snapshots used for the host research have been removed; the findings remain below. See [system documentation](../structure/DATA.md) for current workflows.
+
 Supersedes the original eight-file brief (see git history, commit `13af442`). Scope was deliberately narrowed after discussion; AYON, project overrides and manifest signing are out of scope for v1.
 
 ## 1. Problem
@@ -198,7 +200,7 @@ Forced resync reinstalls transactionally under the same ID **only to restore ide
 | **Nuke** | `NUKE_PATH` points at a **stable local stub directory** whose `init.py` localises, then calls `nuke.pluginAddPath(<release root>/<python_root>)` (expected `core/` inside the bundle). The stub path never changes between releases; only the resolved root does. Everything the pipeline needs must be set up in `init.py` (application start); `menu.py` only runs when the UI loads, which is too late. The source of `NUKE_PATH` (AYON env injection, or a system env var outside AYON) doesn't affect the design. See §8.1. | **Verified (Nuke 17.0v3, Windows, GUI, §8.4):** `pluginAddPath` from the stub's `init.py` makes Nuke run the added directory's `init.py` right after the stub's returns, and its `menu.py` once the UI loads. Still open: order against other `NUKE_PATH` entries (AYON), non-GUI Nuke. Nuke 17.0v3 embeds Python 3.11.11, which meets the 3.11 floor. |
 | **Blender** | **5.0+ only; vanilla launches in scope.** Use the documented studio-deployment route: `BLENDER_SYSTEM_SCRIPTS` points at a **stable local stub script directory**, provisioned through managed machine/session integration (§5.1), like Nuke's `NUKE_PATH`. Its `startup/` stub runs at Blender start, localises, then exposes the release (a scripts directory with `addons/`, `presets/`). No `--python` argument and no preference writes required. How the stub exposes the release in-session is the key item to test. See §8.3. | **Verified (Blender 5.2, Windows, §8.4):** a script directory set from the stub's `register()` plus `bpy.utils.refresh_script_paths()` is honoured in the same session, provided it runs before saved add-ons load. AYON does not set `BLENDER_SYSTEM_SCRIPTS` (user-reported). Still open: Python 3.13 syntax, other Blender versions. |
 
-### 8.1 Nuke pipeline refactor (finding from `reference/nuke/init.py`)
+### 8.1 Nuke pipeline refactor (historical research)
 
 The existing Nuke `init.py` was written for a globally shared, versioned core and couples itself to the **share layout**:
 
@@ -218,7 +220,7 @@ Unchanged and fine: the filename filter (registered early), env var export, repo
 
 Questions this raises (resolved): the Nuke bundle is a copy of the current pipeline as it stands (`core/` + `toolchains/`); toolchain/build consolidation is out of scope.
 
-### 8.2 Maya findings (from `reference/maya/`)
+### 8.2 Maya findings (historical research)
 
 Confirmed from the reference:
 - The release is a plain folder of scripts. `mayaScriptLibrary.py` sits at its root and is the only code the host must import; everything else runs through `run_script(section, module)`, which resolves paths from its own `__file__`. It is **location-independent**, so a local copy works unchanged with `python_root = "."`.
@@ -235,7 +237,7 @@ Implications:
 
 Stub constraints: the reference uses the walrus operator (Python 3.8+), so the Maya stub can use Python 3.8+ syntax if only current Maya versions are supported. Confirm supported versions.
 
-### 8.3 Blender findings (from `reference/blender/` and the Blender 5.0 manual)
+### 8.3 Blender findings (historical research and the Blender 5.0 manual)
 
 Decided: **Blender 5.0+ only** (no backward compatibility) and **vanilla launches are in scope**.
 

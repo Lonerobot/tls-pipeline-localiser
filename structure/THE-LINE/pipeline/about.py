@@ -29,13 +29,16 @@ def identity(host, environ=None):
 
 def text(host, environ=None):
     """A short, plain-text About message for a dialog."""
+    environ = os.environ if environ is None else environ
+    title = "{} pipeline".format(environ.get("TLS_PIPELINE_STUDIO_NAME", "").strip() or "THE LINE")
     info = identity(host, environ)
     if info is None:
         return "{}\n\nNo pipeline bundle is loaded in this session.\nIs {} enabled in the pipeline manager?".format(
-            TITLE, host.capitalize()
+            title, host.capitalize()
         )
     lines = [
-        TITLE,
+        title,
+        "A THE LINE pipeline",
         "",
         "Release:  " + info["release"],
         "Source:   " + MODES.get(info["mode"], info["mode"]),

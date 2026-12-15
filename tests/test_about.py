@@ -44,6 +44,11 @@ class AboutTests(unittest.TestCase):
         self.assertIn("studio default", text)
         self.assertIn(r"C:\Pipeline\bundles\hosts\nuke\1.1.0", text)
 
+    def test_the_studio_name_and_product_owner_are_shown(self):
+        text = self.about.text("nuke", {**self.env, "TLS_PIPELINE_STUDIO_NAME": "Example Studio"})
+        self.assertIn("Example Studio pipeline", text)
+        self.assertIn("THE LINE", text)
+
     def test_pinned_and_dev_sessions_say_so(self):
         for mode, words in (("pinned", "not the studio default"), ("dev", "unpublished source")):
             with self.subTest(mode=mode):

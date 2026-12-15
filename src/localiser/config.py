@@ -75,11 +75,18 @@ def _check_schema(data: dict, what: str) -> None:
 
 
 @dataclass(frozen=True)
+class StudioBrand:
+    name: str = "THE LINE"
+    logo: str | None = None
+
+
+@dataclass(frozen=True)
 class StudioConfig:
     """The studio default: hosts[<host>][<dcc series>] -> bundle version, or None when the studio lists the
     version but has selected no bundle for it."""
 
     hosts: dict[str, dict[str, str | None]]
+    studio: StudioBrand = field(default_factory=StudioBrand)
 
     def entry(self, host: str, series: str) -> str | None:
         """The bundle version for `host` `series`, or None for "no bundle". Raises if there is no entry at all."""
@@ -102,6 +109,23 @@ class StudioConfig:
 def parse_studio_config(text: str) -> StudioConfig:
     data = _load_object(text, "studio config")
     _check_schema(data, "studio config")
+    raw_studio = data.get("studio", "THE LINE")
+    if isinstance(raw_studio, dict):
+        name = raw_studio.get("name", "THE LINE")
+        logo = raw_studio.get("logo")
+    elif isinstance(raw_studio, str):
+        name = raw_studio
+        logo = None
+    else:
+        raise ConfigError("studio config 'studio' must be a name or a legacy object")
+    if not isinstance(name, str) or not name.strip() or len(name) > 128 or any(ord(c) < 32 for c in name):
+        raise ConfigError("studio must be a non-empty name of at most 128 characters")
+    if logo is not None:
+        if not isinstance(logo, str) or not logo or "\\" in logo or ":" in logo or "\x00" in logo:
+            raise ConfigError("studio.logo must be a repository-relative PNG or SVG path")
+        path = PurePosixPath(logo)
+        if path.is_absolute() or any(part in ("", ".", "..") for part in logo.split("/")) or path.suffix.lower() not in (".png", ".svg"):
+            raise ConfigError("studio.logo must be a repository-relative PNG or SVG path")
     raw_hosts = data.get("hosts")
     if not isinstance(raw_hosts, dict):
         raise ConfigError("studio config 'hosts' must be an object")
@@ -121,7 +145,7 @@ def parse_studio_config(text: str) -> StudioConfig:
                 None if "bundle_version" in entry and version is None
                 else validate_id(version, f"bundle_version for {host} {series}")
             )
-    return StudioConfig(hosts=hosts)
+    return StudioConfig(hosts=hosts, studio=StudioBrand(name=name.strip(), logo=logo))
 
 
 @dataclass(frozen=True)

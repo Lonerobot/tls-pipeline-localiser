@@ -17,6 +17,15 @@ theline-pipeline = "localiser_tray.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+exclude = ["localiser_tray.blueprints", "localiser_tray.blueprints.*"]
+
+[tool.setuptools.package-data]
+localiser_tray = [
+    "blueprints/*/*",
+    "blueprints/*/*/*",
+    "blueprints/*/*/*/*",
+    "blueprints/*/*/*/*/*",
+]
 
 [tool.setuptools.dynamic]
 version = {attr = "localiser_tray.version.__version__"}

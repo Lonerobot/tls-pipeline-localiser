@@ -97,6 +97,14 @@ class SharedLoggingTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8").count("hello"), 1)
             reset_root()  # release the file before the folder is removed
 
+    def test_studio_name_is_formatted_without_changing_logger_names(self):
+        with mock.patch.dict(os.environ, {"TLS_PIPELINE_STUDIO_NAME": "Studio %(name)s"}):
+            logger = self.tls.get_logger("maya.tool")
+            record = logger.makeRecord(logger.name, logging.INFO, __file__, 1, "hello", (), None)
+            output = logging.getLogger("tls").handlers[0].formatter.format(record)
+        self.assertEqual(logger.name, "tls.maya.tool")
+        self.assertIn("[Studio %(name)s][tls.maya.tool]", output)
+
 
 @unittest.skipUnless(PLAYBLAST_LOGGER.is_file(), "maya bundle source not present")
 class PlayblastLoggerTests(unittest.TestCase):

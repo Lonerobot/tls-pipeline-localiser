@@ -297,6 +297,7 @@ class SettingsPage(QWidget):
         self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.save.clicked.connect(self._emit_save)
         buttons = QHBoxLayout()
+        buttons.addWidget(QLabel("THE LINE Pipeline"))
         buttons.addWidget(self.version_label)
         buttons.addStretch(1)
         buttons.addWidget(self.revert)
@@ -370,7 +371,6 @@ class SettingsPage(QWidget):
     def _emit_save(self):
         self.saveRequested.emit(*self.values())
 
-
 class MainWindow(QMainWindow):
     """The pipeline manager. Closing it hides it: the app keeps running in the tray."""
 
@@ -382,6 +382,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.admin = False
+        self.brand_name = "THE LINE"
         self.setWindowTitle(self.TITLE)
         self.setWindowIcon(brand_icon())
         self.resize(760, 520)
@@ -407,13 +408,18 @@ class MainWindow(QMainWindow):
         if admin == self.admin:
             return
         self.admin = admin
-        self.setWindowTitle(self.ADMIN_TITLE if admin else self.TITLE)
+        self.setWindowTitle(f"{self.brand_name} Pipeline" + (" - ADMIN MODE" if admin else ""))
         was_on_create = self.tabs.currentWidget() is self.create
         self.tabs.setTabVisible(self.tabs.indexOf(self.create), admin)
         if not admin and was_on_create:
             self.tabs.setCurrentWidget(self.status)
         self.status.set_admin(admin)
         self.adminChanged.emit(admin)
+
+    def set_branding(self, branding):
+        self.brand_name = branding.name
+        self.setWindowTitle(f"{branding.name} Pipeline" + (" - ADMIN MODE" if self.admin else ""))
+        self.setWindowIcon(brand_icon(branding))
 
     def on_revert(self, callback):
         self._reload = callback

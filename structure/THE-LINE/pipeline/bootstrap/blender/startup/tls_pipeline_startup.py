@@ -227,6 +227,9 @@ def _draw_about_item(self, context):
 def _register_about():
     """Help > About THE LINE Pipeline. Only when a bundle is loaded, so Help stays clean otherwise."""
     if not hasattr(bpy.types, "TLS_PIPELINE_OT_about"):
+        TLS_PIPELINE_OT_about.bl_label = "About {} Pipeline".format(
+            os.environ.get("TLS_PIPELINE_STUDIO_NAME", "").strip() or "THE LINE"
+        )
         bpy.utils.register_class(TLS_PIPELINE_OT_about)
         bpy.types.TOPBAR_MT_help.append(_draw_about_item)
 

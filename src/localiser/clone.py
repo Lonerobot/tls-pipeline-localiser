@@ -19,7 +19,10 @@ from .errors import ConfigError, PublishError, ReleaseUnavailableError
 from .fsutil import atomic_write_text, rename_with_retry
 from .install import _read_marker
 from .layout import CLONE_MARKER, HOSTS_DIR, DataLayout
-from .publisher import ARTIFACT_NAME, _collect, _host_defaults, _write_release, materialize_plan, plan_bundle, publish_plan
+from .publisher import (
+    ARTIFACT_NAME, _collect, _host_defaults, _write_release, materialize_plan, plan_bundle, publish_plan,
+    require_bundle_entry,
+)
 from .repository import as_repository
 from .resolve import _load_studio_config
 from .sync import pull_release, read_clone_marker
@@ -100,9 +103,11 @@ def clone_bundle(
             if not any(p.is_file() for p in Path(source).rglob("*")):
                 raise PublishError(f"there are no files to clone in {source}")
             plan = plan_bundle(Path(source), host, list(shared))
+            require_bundle_entry(host, Path(source), plan.python_root, plan.entries)
             materialize_plan(plan, stage)
             python_root = plan.python_root
             origin = f"source {Path(source).resolve()}"
+        require_bundle_entry(host, stage, python_root, source=origin)
         atomic_write_text(stage / CLONE_MARKER, json.dumps({
             "schema_version": 1, "host": host, "tag": tag, "python_root": python_root, "origin": origin,
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -146,6 +151,7 @@ def publish_to_repository(
         python_root = validate_python_root(marker.get("python_root", "."))
         if not (folder / python_root).is_dir():
             raise PublishError(f"python_root {python_root!r} not found in {folder}")
+        require_bundle_entry(host, folder, python_root)
         entries = [(name, path) for name, path in _collect(folder) if name != CLONE_MARKER]
         if not entries:
             raise PublishError(f"there are no files to publish in {folder}")
@@ -155,7 +161,9 @@ def publish_to_repository(
             raise PublishError(f"source folder not found: {folder}")
         if not any(p.is_file() for p in folder.rglob("*")):
             raise PublishError(f"there are no files to publish in {folder}")
-        manifest = publish_plan(plan_bundle(folder, host, list(shared)), remote, version)
+        plan = plan_bundle(folder, host, list(shared))
+        require_bundle_entry(host, folder, plan.python_root, plan.entries)
+        manifest = publish_plan(plan, remote, version)
     return manifest, remote / HOSTS_DIR / host / version
 
 

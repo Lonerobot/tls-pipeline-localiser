@@ -2,8 +2,8 @@
 
 The environment is built for the child process only; nothing persistent is written. This is the one place that
 decides it, so the `launch` command and the tray app's Launch button start a host the same way. AYON, which
-launches hosts itself, supplies the same variables: TLS_PIPELINE, and the host's bootstrap folder in the
-variable that host reads (`HostInfo.discovery_variable`).
+launches hosts itself, supplies the same variables: TLS_PIPELINE, and the host's bootstrap folder (or Harmony's
+native bundle scripts directory) in the variable that host reads (`HostInfo.discovery_variable`).
 """
 import os
 import subprocess
@@ -16,8 +16,8 @@ from .config import LocalConfig
 from .errors import LocaliserError
 from .hosts import HOSTS, find_executable
 from .python_runtime import find_python_home
-from .resolve import ROOT_VARIABLE
-from .sync import dev_release, pipeline_root, source_variable, startup_release
+from .resolve import ROOT_VARIABLE, override_variable
+from .sync import MAX_LAUNCH_RELEASE, dev_release, pipeline_root, source_variable, startup_release
 
 
 def supports_launch_console(host: str) -> bool:
@@ -28,24 +28,52 @@ def launch_environment(
     host: str, series: str, config: LocalConfig, environ: Mapping[str, str] | None = None
 ) -> dict[str, str]:
     """The environment for one launch of `host` `series`: `environ` (a pin, a dev source or shared folders may
-    already be in it) plus the pipeline root and the bootstrap discovery variable. Reads local state only."""
+    already be in it) plus the pipeline root and the host's startup/script discovery variable. Reads local state only."""
     env = dict(os.environ if environ is None else environ)
+    if host == "max":
+        env.pop(MAX_LAUNCH_RELEASE, None)
     chosen = override_source_folder(config, host, series)  # the tray app's override; an explicit source wins
     if chosen is not None and not env.get(source_variable(host), "").strip():
         env[source_variable(host)] = str(chosen)
     if env.get(source_variable(host), "").strip():
         # The stub in the DCC runs the source where it is; check now that it can.
-        dev_release(host, series, config, env[source_variable(host)], env)
+        release = dev_release(host, series, config, env[source_variable(host)], env)
     else:
-        expose_environment(startup_release(host, series, config, env), env)
+        release = startup_release(host, series, config, env)
+        expose_environment(release, env)
     root = pipeline_root(env)
     variable = HOSTS[host].discovery_variable
     existing = env.get(variable)
     env[ROOT_VARIABLE] = str(root)
-    env[variable] = str(root / "bootstrap" / host)
-    # Blender accepts one system scripts directory; Maya and Nuke accept search paths.
-    if host != "blender" and existing:
+    discovery_path = root / "bootstrap" / host
+    if host == "harmony":
+        discovery_path = release.release_root / "scripts"
+        if not discovery_path.is_dir():
+            raise LocaliserError(f"Harmony bundle {release.release_id!r} must contain a scripts directory: {discovery_path}")
+        expose_environment(release, env)
+    elif host == "max":
+        discovery_path /= "startup"
+    env[variable] = str(discovery_path)
+    # Blender and Harmony accept one directory; Maya, Nuke and Max accept search paths.
+    if host not in {"blender", "harmony"} and existing:
         env[variable] += os.pathsep + existing
+    if host == "max":
+        expose_environment(release, env)
+        if release.source == "prepared":
+            env[MAX_LAUNCH_RELEASE] = release.release_id
+        enabled = (
+            not config.hosts or series in config.hosts.get(host, ())
+            or env.get(source_variable(host), "").strip() or env.get(override_variable(host), "").strip()
+        )
+        for folder, name in (
+            ("scripts", "ADSK_3DSMAX_SCRIPTS_ADDON_DIR"),
+            ("startup", variable),
+            ("macros", "ADSK_3DSMAX_MACROS_ADDON_DIR"),
+            ("icons", "ADSK_3DSMAX_ICONS_ADDON_DIR"),
+        ):
+            path = release.release_root / folder
+            if enabled and path.is_dir():
+                env[name] = env[name] + os.pathsep + str(path) if env.get(name) else str(path)
     if version := HOSTS[host].python_version:
         home = find_python_home(version, config.python_homes.get(host), env)
         env["PYTHON_LIB_PATH"] = str(home)

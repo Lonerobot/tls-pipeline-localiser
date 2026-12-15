@@ -120,6 +120,15 @@ class SummaryTests(WorkstationTestCase):
     def test_unsupported_is_not_a_problem_for_the_user(self):
         self.assertEqual(model.overall([self.entry("unsupported", None, None)])[0], model.LEVEL_OK)
 
+    def test_missing_bundle_summary_uses_singular_or_plural_for_the_affected_count(self):
+        for count, message in (
+            (1, "1 application has no studio bundle selected"),
+            (2, "2 applications have no studio bundle selected"),
+        ):
+            with self.subTest(count=count):
+                entries = [self.entry("current")] + [self.entry("no_bundle", None, None) for _ in range(count)]
+                self.assertEqual(model.overall(entries), (model.LEVEL_UPDATE, message))
+
     def test_every_state_has_a_sentence(self):
         for state in ("current", "update_available", "not_prepared", "offline", "unsupported", "error"):
             with self.subTest(state=state):
@@ -168,10 +177,12 @@ class HostChoiceTests(WorkstationTestCase):
         roots = [self.tmp / "pf"]
         (roots[0] / "Autodesk" / "Maya2025").mkdir(parents=True)
         (roots[0] / "Autodesk" / "Maya2026").mkdir(parents=True)
+        (roots[0] / "Autodesk" / "3ds Max 2027").mkdir(parents=True)
         (roots[0] / "Nuke17.0v3").mkdir(parents=True)
         config = replace(self.config, hosts={"maya": ("2026",), "blender": ("4.0",)})
         choices = {choice.host: choice for choice in model.host_choices(config, roots)}
-        self.assertEqual(set(choices), {"maya", "nuke", "blender"})
+        self.assertEqual(set(choices), {"max", "maya", "nuke", "blender", "harmony"})
+        self.assertEqual(choices["max"].series, [("2027", True, False)])
         self.assertEqual(choices["maya"].series, [("2025", True, False), ("2026", True, True)])
         self.assertEqual(choices["nuke"].series, [("17.0", True, False)])
         self.assertEqual(choices["blender"].series, [("4.0", False, True)])  # enabled but not installed here

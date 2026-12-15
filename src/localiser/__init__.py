@@ -1,5 +1,6 @@
 """Pipeline localiser core: resolve, localise and verify versioned releases. Imports no DCC modules."""
 from .api import LocalisedRelease, ensure_local_release, expose_environment, host_variable, localise
+from .branding import cached_branding
 from .clone import (
     ReleaseChoice,
     ZippedSourceError,

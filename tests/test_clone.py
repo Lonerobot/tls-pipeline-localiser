@@ -1,7 +1,11 @@
 """Cloning a bundle into the dev folder, and launching a host from a clone."""
 import json
+import os
+import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
 from unittest.mock import patch
 
 from localiser import (
@@ -64,6 +68,91 @@ class CloneTests(WorkstationTestCase):
         self.assertTrue((clone / "tls_common" / "__init__.py").is_file())
         self.assertEqual((clone / "__init__.py").read_text(), "VALUE = 'source'\n")
 
+    def test_every_blueprint_clones_publishes_and_starts_without_example_tools(self):
+        from localiser.hosts import HOSTS
+        from localiser_tray.blueprint import blueprint_sources
+
+        script = """
+import importlib.util, os, runpy, sys, types
+from pathlib import Path
+from unittest.mock import MagicMock
+host, root = sys.argv[1], Path(sys.argv[2])
+sys.path.insert(0, str(root))
+sys.modules["nuke"] = MagicMock()
+sys.modules["nukescripts"] = MagicMock()
+maya = types.ModuleType("maya")
+maya.cmds = MagicMock()
+maya.cmds.about.return_value = False
+maya.cmds.menu.return_value = False
+maya.mel = MagicMock()
+maya.utils = types.SimpleNamespace(executeDeferred=lambda callback: callback())
+sys.modules["maya"] = maya
+rt = MagicMock()
+rt.maxOps.isInNonInteractiveMode.return_value = False
+sys.modules["pymxs"] = types.SimpleNamespace(runtime=rt)
+sys.modules["PySide6"] = MagicMock()
+sys.modules["PySide6.QtCore"] = MagicMock()
+entry = root / ("startup" if host == "blender" else ".") / "__init__.py"
+spec = importlib.util.spec_from_file_location("tls_bundle_" + host, entry, submodule_search_locations=[str(entry.parent)])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+if host == "maya":
+    assert "LineTools.menu" in sys.modules
+    maya.cmds.menu.assert_called()
+if host == "max":
+    rt.callbacks.addScript.assert_called()
+    module.menu.build()
+    rt.callbacks.notificationParam.return_value.mainMenuBar.CreateSubMenu.assert_called()
+if host == "nuke":
+    sys.modules["nuke"].pluginAddPath.assert_called_once_with(str(root / "core"))
+    sys.path.insert(0, str(root / "core"))
+    runpy.run_path(str(root / "core" / "init.py"))
+    runpy.run_path(str(root / "core" / "menu.py"))
+"""
+        for host in HOSTS:
+            with self.subTest(host=host):
+                source, shared = blueprint_sources(host)
+                clone = clone_bundle(self.config, host, "0.0.0-dev", source=source, shared=shared)
+                self.assertTrue((clone / "README.md").is_file())
+                location = clone / ("modules" if host == "blender" else ".") / "tls_common" / "__init__.py"
+                self.assertTrue(location.is_file())
+                self.assertFalse((clone / "playblast_plus").exists())
+                self.assertFalse((clone / "LineTools" / "examples").exists())
+                if host == "harmony":
+                    self.assertTrue((clone / "scripts").is_dir())
+                    self.assertEqual(list((clone / "scripts").glob("*.js")), [])
+                publish_to_repository(self.config, host, "0.0.0-dev", bundle="0.0.0-dev")
+                release = pull_release(host, "0.0.0-dev", self.config)
+                self.assertTrue((release.release_root / "README.md").is_file())
+                if host != "harmony":
+                    env = dict(os.environ, TLS_LOG_DIR=str(self.tmp / "logs"))
+                    result = subprocess.run(
+                        [sys.executable, "-c", script, host, str(release.release_root)],
+                        capture_output=True, text=True, env=env, timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertNotIn("failed to initialise", result.stdout)
+                    self.assertNotIn("[ERROR]", result.stdout)
+                    self.assertNotIn("Traceback", result.stderr)
+
+    def test_blueprint_shared_code_matches_publish_sources(self):
+        from localiser_tray.blueprint import blueprint_sources
+
+        _, shared = blueprint_sources("maya")
+        original = Path(__file__).resolve().parents[1] / "structure" / "shared_sources" / "tls_common"
+        for name in ("__init__.py", "log.py"):
+            self.assertEqual((shared[0] / "tls_common" / name).read_bytes(), (original / name).read_bytes())
+
+    def test_blueprint_lookup_reports_missing_and_unknown_hosts(self):
+        from localiser_tray.blueprint import blueprint_sources
+
+        with self.assertRaisesRegex(PublishError, "no pipeline blueprint"):
+            blueprint_sources("unknown")
+        with patch("localiser_tray.blueprint.__file__", str(self.tmp / "blueprint.py")):
+            with self.assertRaisesRegex(PublishError, "missing; reinstall"):
+                blueprint_sources("maya")
+
     def test_a_blender_clone_keeps_its_entry_point(self):
         source = self.source_folder({"startup/__init__.py": ""})
         clone = clone_bundle(self.config, "blender", "x", source=source)
@@ -93,6 +182,40 @@ class CloneTests(WorkstationTestCase):
         with self.assertRaisesRegex(PublishError, "no files"):
             clone_bundle(self.config, "maya", "x", source=empty)
         self.assertEqual(list_clones(self.config, "maya"), [])
+
+    def test_parent_of_bundle_sources_is_rejected_instead_of_cloned(self):
+        source = self.tmp / "bundle_sources"
+        (source / "maya" / "1.0").mkdir(parents=True)
+        (source / "maya" / "1.0" / "__init__.py").write_text("", encoding="utf-8")
+        with self.assertRaisesRegex(PublishError, r"__init__\.py.*bundle.*folder"):
+            clone_bundle(self.config, "maya", "wrong", source=source)
+        self.assertEqual(list_clones(self.config, "maya"), [])
+
+    def test_harmony_script_only_bundle_can_still_be_cloned(self):
+        source = self.source_folder({"scripts/tool.js": ""})
+        clone = clone_bundle(self.config, "harmony", "scripts", source=source)
+        self.assertTrue((clone / "scripts" / "tool.js").is_file())
+        release = startup_release("harmony", "24", self.config, {source_variable("harmony"): str(clone)})
+        self.assertEqual(release.release_root, clone)
+
+    def test_clone_from_zip_or_release_without_an_entry_is_rejected(self):
+        import zipfile
+
+        archive = self.tmp / "missing.zip"
+        with zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr("tool.py", "")
+        self.publish("maya", "missing", {"tool.py": ""})
+        for kwargs in ({"source": archive, "unzip": True}, {"release": "missing"}):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(PublishError, "__init__.py"):
+                clone_bundle(self.config, "maya", "invalid", **kwargs)
+        self.assertEqual(list_clones(self.config, "maya"), [])
+
+    def test_publishing_a_clone_with_its_entry_removed_is_rejected(self):
+        clone = clone_bundle(self.config, "maya", "mine", release="1.0")
+        (clone / "__init__.py").unlink()
+        with self.assertRaisesRegex(PublishError, "__init__.py"):
+            publish_to_repository(self.config, "maya", "1.2", bundle="mine")
+        self.assertFalse((self.repo / "hosts" / "maya" / "1.2").exists())
 
     def test_a_zipped_bundle_is_detected_and_only_unzipped_when_asked(self):
         import zipfile

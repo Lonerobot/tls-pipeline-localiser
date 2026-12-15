@@ -6,6 +6,7 @@ ROOT = Path(SPECPATH).resolve().parents[1]
 PIPELINE = ROOT / "structure" / "THE-LINE" / "pipeline"
 BOOTSTRAP = PIPELINE / "bootstrap"
 CORE = ROOT / "src" / "localiser"
+BLUEPRINTS = ROOT / "src" / "localiser_tray" / "blueprints"
 
 
 def license_file(package, filename):
@@ -35,6 +36,13 @@ core_datas = [
     for path in CORE.rglob("*.py")
     if "__pycache__" not in path.relative_to(CORE).parts
 ]
+blueprint_datas = [
+    (str(path), (Path("localiser_tray") / "blueprints" / path.relative_to(BLUEPRINTS).parent).as_posix())
+    for path in BLUEPRINTS.rglob("*")
+    if path.is_file()
+    and "__pycache__" not in path.relative_to(BLUEPRINTS).parts
+    and path.suffix not in (".pyc", ".pyo")
+]
 datas = [
     (str(PIPELINE / "__init__.py"), "pipeline"),
     (str(PIPELINE / "about.py"), "pipeline"),
@@ -42,7 +50,7 @@ datas = [
     (license_file("PySide6", "LicenseRef-Qt-Commercial.txt"), "ThirdPartyLicenses/Qt"),
     (license_file("PyInstaller", "COPYING.txt"), "ThirdPartyLicenses/PyInstaller"),
     (str(Path(sys.base_prefix) / "LICENSE.txt"), "ThirdPartyLicenses/Python"),
-] + bootstrap_datas + core_datas
+] + bootstrap_datas + core_datas + blueprint_datas
 
 if not (Path(sys.base_prefix) / "LICENSE.txt").is_file():
     raise FileNotFoundError(f"Python license file was not found: {Path(sys.base_prefix) / 'LICENSE.txt'}")

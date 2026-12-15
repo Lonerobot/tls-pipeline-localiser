@@ -19,6 +19,10 @@ MENU_NAME = "TheLineMenu"
 MENU_LABEL = "THE LINE"
 
 
+def studio_name():
+    return os.environ.get("TLS_PIPELINE_STUDIO_NAME", "").strip() or MENU_LABEL
+
+
 def install(root=None):
     """Build the menu once Maya's UI is ready. Does nothing in batch or standalone sessions."""
     from maya import cmds, utils
@@ -36,7 +40,7 @@ def build(root=None):
 
     if cmds.menu(MENU_NAME, exists=True):
         cmds.deleteUI(MENU_NAME)
-    cmds.menu(MENU_NAME, label=MENU_LABEL, parent=mel.eval("$tmp = $gMainWindow"), tearOff=True)
+    cmds.menu(MENU_NAME, label=studio_name(), parent=mel.eval("$tmp = $gMainWindow"), tearOff=True)
 
     for script in library.top_level:
         _add_item(script, root)
@@ -50,8 +54,8 @@ def build(root=None):
 
     cmds.menuItem(divider=True)
     cmds.menuItem(label="Rebuild Menu", command=lambda *_: utils.executeDeferred(partial(build, root)))
-    cmds.menuItem(label="About THE LINE Pipeline...", command=show_about)
-    log.info("%s menu built: %d top level, %d submenus", MENU_LABEL, len(library.top_level), len(library.sections))
+    cmds.menuItem(label="About {} Pipeline...".format(studio_name()), command=show_about)
+    log.info("%s menu built: %d top level, %d submenus", studio_name(), len(library.top_level), len(library.sections))
 
 
 def about_text():
@@ -66,7 +70,7 @@ def about_text():
 def show_about(*_):
     from maya import cmds
 
-    cmds.confirmDialog(title="About THE LINE Pipeline", message=about_text(), button=["OK"])
+    cmds.confirmDialog(title="About {} Pipeline".format(studio_name()), message=about_text(), button=["OK"])
 
 
 def _notify(text):

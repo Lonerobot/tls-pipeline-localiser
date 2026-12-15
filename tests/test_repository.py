@@ -8,6 +8,7 @@ import urllib.error
 from pathlib import Path
 
 from localiser import ConfigError, ReleaseUnavailableError, VerificationError, parse_local_config, sync_release
+from localiser.branding import cached_branding, refresh_branding
 from localiser.__main__ import main
 from localiser.layout import DataLayout
 from localiser.repository import MAX_TEXT_BYTES, FolderRepository, WebRepository, as_repository, parse_web_url
@@ -70,6 +71,18 @@ class WebRepositoryTests(WorkstationTestCase):
         target = self.tmp / "out.dat"
         repository.fetch("bin.dat", target)
         self.assertEqual(target.read_bytes(), b"\x00\x01" * 1000)
+
+    def test_web_studio_name_is_cached_without_loading_a_logo(self):
+        logo = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
+        (self.repo / "logo.svg").write_bytes(logo)
+        (self.repo / "config.json").write_text(json.dumps({
+            "schema_version": 1, "hosts": {}, "studio": {"name": "Web Studio", "logo": "logo.svg"},
+        }), encoding="utf-8")
+        config = self.web_config()
+        self.assertIsNone(refresh_branding(config).logo)
+        self.stop()
+        self.assertEqual(cached_branding(config).name, "Web Studio")
+        self.assertIsNone(cached_branding(config).logo)
 
     def test_a_missing_file_is_an_oserror_like_a_missing_share_file(self):
         with self.assertRaises(OSError):

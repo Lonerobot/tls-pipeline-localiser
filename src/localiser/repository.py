@@ -59,6 +59,17 @@ class FolderRepository:
     def fetch(self, relative: str, destination: Path) -> None:
         shutil.copyfile(self.root / relative, destination)
 
+    def read_bytes(self, relative: str, limit: int) -> bytes:
+        root = self.root.resolve()
+        path = (root / relative).resolve()
+        if not path.is_relative_to(root):
+            raise OSError(f"repository path escapes its root: {relative!r}")
+        with path.open("rb") as source:
+            data = source.read(limit + 1)
+        if len(data) > limit:
+            raise OSError(f"{relative} is larger than {limit} bytes")
+        return data
+
     def list_folders(self, relative: str) -> list[str]:
         """Names of the folders under `relative`; empty if there are none or it can't be read."""
         try:
@@ -94,6 +105,13 @@ class WebRepository:
     def fetch(self, relative: str, destination: Path) -> None:
         with self._open(relative) as response, open(destination, "wb") as sink:
             shutil.copyfileobj(response, sink, 1024 * 1024)
+
+    def read_bytes(self, relative: str, limit: int) -> bytes:
+        with self._open(relative) as response:
+            data = response.read(limit + 1)
+        if len(data) > limit:
+            raise OSError(f"{relative} is larger than {limit} bytes")
+        return data
 
     def list_folders(self, relative: str) -> list[str]:
         return []  # static web hosting has no directory listing; the studio config names the releases in use

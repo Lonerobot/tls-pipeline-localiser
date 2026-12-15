@@ -1,7 +1,8 @@
 """Tray and window icons, drawn in code so the app has no image assets of its own to ship."""
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QByteArray, QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 
+from localiser.errors import ConfigError
 from localiser.hosts import ICONS_DIR
 
 from .model import LEVEL_IDLE, LEVEL_OK, LEVEL_PROBLEM, LEVEL_UPDATE
@@ -20,7 +21,7 @@ BRAND_BACKGROUND = "#FF391E"
 BRAND_FOREGROUND = "#F8F8F8"
 
 
-def _pixmap(colour: str, size: int, badge: bool, border: bool = True, text_colour: str = "white") -> QPixmap:
+def _pixmap(colour: str, size: int, badge: bool, border: bool = True, text_colour: str = "white", text: str = "TL") -> QPixmap:
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
@@ -36,9 +37,9 @@ def _pixmap(colour: str, size: int, badge: bool, border: bool = True, text_colou
         painter.setFont(font)
         painter.setPen(QColor(text_colour))
         # Centre the letters themselves: the font's own box has room for descenders, which put them low.
-        tight = QFontMetricsF(font).tightBoundingRect("TL")
+        tight = QFontMetricsF(font).tightBoundingRect(text)
         painter.drawText(
-            QPointF((size - tight.width()) / 2 - tight.left(), size / 2 - (tight.top() + tight.height() / 2)), "TL"
+            QPointF((size - tight.width()) / 2 - tight.left(), size / 2 - (tight.top() + tight.height() / 2)), text
         )
     painter.end()
     return pixmap
@@ -53,21 +54,24 @@ def level_icon(level: str, badge: bool = True) -> QIcon:
     return icon
 
 
-def brand_icon() -> QIcon:
+def brand_icon(branding=None) -> QIcon:
     """The THE LINE badge in the brand colours, with no border, for windows and popups."""
     icon = QIcon()
     for size in (16, 24, 32, 48, 64, 128):
-        icon.addPixmap(_pixmap(BRAND_BACKGROUND, size, True, border=False, text_colour=BRAND_FOREGROUND))
+        logo = studio_logo_pixmap(branding, size, size) if branding else None
+        initials = "".join(word[0] for word in branding.name.split()[:2]).upper() if branding else "TL"
+        icon.addPixmap(logo or _pixmap(BRAND_BACKGROUND, size, True, border=False, text_colour=BRAND_FOREGROUND,
+                                     text=initials))
     return icon
 
 
-def tray_icon(level: str) -> QIcon:
+def tray_icon(level: str, branding=None) -> QIcon:
     """The brand badge with a dot in the corner coloured by state (grey nothing enabled, green current, amber
     updates waiting, red a problem), so the tray icon is the logo and still says how things are."""
     icon = QIcon()
     colour = QColor(COLOURS.get(level, COLOURS[LEVEL_IDLE]))
     for size in (16, 24, 32, 48, 64):
-        pixmap = _pixmap(BRAND_BACKGROUND, size, True, border=False, text_colour=BRAND_FOREGROUND)
+        pixmap = brand_icon(branding).pixmap(size, size)
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         radius = size * 0.24
@@ -151,18 +155,20 @@ def _mode_pixmap(kind: str, size: int, colour: str) -> QPixmap:
         folder.lineTo(90, 78)
         folder.closeSubpath()
         painter.drawPath(folder)
-        if kind != "folder":
+        if kind not in ("folder", "repository"):
             painter.drawLine(40, 50, 30, 58)
             painter.drawLine(30, 58, 40, 66)
             painter.drawLine(60, 50, 70, 58)
             painter.drawLine(70, 58, 60, 66)
+        elif kind == "repository":
+            painter.drawLine(50, 46, 50, 68)
+            painter.drawLine(39, 57, 61, 57)
     painter.end()
     return pixmap
 
 
 def mode_icon(kind: str, colour: str = "#d8dce2") -> QIcon:
-    """An outline icon for the Create tab's two choices: "local" (a folder of code) or "publish" (an arrow
-    rising from a tray)."""
+    """An outline icon for a Create tab choice."""
     icon = QIcon()
     for size in (24, 32, 48, 64, 96):
         icon.addPixmap(_mode_pixmap(kind, size, colour))
@@ -222,3 +228,47 @@ def logo_pixmap(width: int) -> QPixmap | None:
     renderer.render(painter)
     painter.end()
     return pixmap
+
+
+def studio_logo_pixmap(branding, width: int, height: int) -> QPixmap | None:
+    if not branding or not branding.logo:
+        return None
+    if branding.logo_format == "svg":
+        try:
+            from PySide6.QtSvg import QSvgRenderer
+        except ImportError:
+            return None
+
+        renderer = QSvgRenderer(QByteArray(branding.logo))
+        if not renderer.isValid():
+            return None
+        size = renderer.defaultSize()
+        if size.width() <= 0 or size.height() <= 0:
+            return None
+        size.scale(QSize(width, height), Qt.AspectRatioMode.KeepAspectRatio)
+        pixmap = QPixmap(size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        renderer.render(painter)
+        painter.end()
+        return pixmap
+    pixmap = QPixmap()
+    if not pixmap.loadFromData(branding.logo, "PNG"):
+        return None
+    return pixmap.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+
+def validate_logo_rendering(data: bytes, kind: str) -> None:
+    if kind == "svg":
+        try:
+            from PySide6.QtSvg import QSvgRenderer
+        except ImportError:
+            raise ConfigError("SVG support is not available in this installation") from None
+        renderer = QSvgRenderer(QByteArray(data))
+        size = renderer.defaultSize()
+        valid = renderer.isValid() and size.width() > 0 and size.height() > 0
+    else:
+        image = QImage.fromData(data, "PNG")
+        valid = not image.isNull()
+    if not valid:
+        raise ConfigError("the studio logo could not be rendered")

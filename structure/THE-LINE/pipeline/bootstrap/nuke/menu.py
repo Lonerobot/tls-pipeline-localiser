@@ -2,6 +2,7 @@
 started the pipeline, so by now the session's release is in the environment.
 """
 import importlib
+import os
 import traceback
 
 import nuke
@@ -16,7 +17,8 @@ def _about():
 
 
 try:
-    nuke.menu("Nuke").addCommand("Help/About THE LINE Pipeline", _about)
+    studio = os.environ.get("TLS_PIPELINE_STUDIO_NAME", "").strip() or "THE LINE"
+    nuke.menu("Nuke").addCommand("Help/About {} Pipeline".format(studio), _about)
 except Exception:
     traceback.print_exc()
     print("TLS pipeline: could not add the About menu item")

@@ -1,4 +1,4 @@
-"""The Create tab: make a local bundle to develop with, or publish a bundle as a new studio release."""
+"""The Create tab: create a repository, make a local bundle, or publish a studio release."""
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -6,6 +6,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -23,19 +24,19 @@ from localiser.hosts import HOSTS
 from .icons import folder_icon, mode_icon
 from .widgets import open_folder, with_browse
 
-LOCAL, PUBLISH = "local", "publish"
-BRAND = "#FF391E"
+LOCAL, PUBLISH, REPOSITORY = "local", "publish", "repository"
+ACCENT = "#49b7a5"
 
 MODE_STYLE = """
 QPushButton#mode {
     background-color: #2b2b2b; border: 1px solid #484848; border-left: 4px solid #484848; text-align: left;
 }
 QPushButton#mode:hover { background-color: #333333; }
-QPushButton#mode:checked { border-color: %(brand)s; background-color: #33302f; }
+QPushButton#mode:checked { border-color: %(accent)s; background-color: #263b38; }
 QLabel { background: transparent; border: none; }
-QLabel#modeTitle { color: #ffffff; font-size: 13px; font-weight: 600; }
+QLabel#modeTitle { color: #ffffff; font-size: 12px; font-weight: 600; }
 QLabel#modeInfo { color: #c8c8c8; font-size: 12px; }
-""" % {"brand": BRAND}
+""" % {"accent": ACCENT}
 
 
 class ModeButton(QPushButton):
@@ -48,13 +49,13 @@ class ModeButton(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(78)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(14, 12, 16, 12)
-        layout.setSpacing(14)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(6)
         icon = QLabel()
-        icon.setFixedSize(48, 48)
-        icon.setPixmap(mode_icon(kind).pixmap(48, 48))
+        icon.setFixedSize(28, 28)
+        icon.setPixmap(mode_icon(kind).pixmap(28, 28))
         text = QVBoxLayout()
-        text.setSpacing(3)
+        text.setSpacing(2)
         self.title_label = QLabel(title)
         self.title_label.setObjectName("modeTitle")
         self.title_label.setWordWrap(True)
@@ -77,6 +78,7 @@ class CreatePage(QWidget):
 
     createRequested = Signal(dict)  # host, tag and either release or source (+ shared)
     publishRequested = Signal(dict)  # host, version and either bundle or source (+ shared)
+    createRepositoryRequested = Signal(str, str, str)
     hostChanged = Signal(str)  # the application chosen: the releases offered need refreshing
 
     def __init__(self):
@@ -88,17 +90,20 @@ class CreatePage(QWidget):
         self.dev_folder: Path | None = None
         self._version_edited = False
 
-        self.mode_local = ModeButton(LOCAL, "A local pipeline bundle", "Use for developing new features")
-        self.mode_publish = ModeButton(PUBLISH, "Publish new studio bundle", "Push a new release to the studio repository")
+        self.mode_local = ModeButton(LOCAL, "A local pipeline bundle", "Develop new features")
+        self.mode_publish = ModeButton(PUBLISH, "Publish new studio bundle", "Publish a new studio release")
+        self.mode_repository = ModeButton(REPOSITORY, "Create repository", "Set up a studio repository")
         group = QButtonGroup(self)
         group.setExclusive(True)
         group.addButton(self.mode_local)
         group.addButton(self.mode_publish)
+        group.addButton(self.mode_repository)
         self.mode_local.setChecked(True)
         modes = QHBoxLayout()
         modes.setSpacing(10)
         modes.addWidget(self.mode_local, 1)
         modes.addWidget(self.mode_publish, 1)
+        modes.addWidget(self.mode_repository, 1)
         question = QLabel("What do you want to create?")
         question.setStyleSheet("font-size: 15px; font-weight: bold;")
 
@@ -121,12 +126,15 @@ class CreatePage(QWidget):
         host_layout.addWidget(self.host_icon)
         host_layout.addWidget(self.host, 1)
         host_layout.addWidget(self.open_dev)
-        application = QFormLayout()
+        self.application = QWidget()
+        application = QFormLayout(self.application)
+        application.setContentsMargins(0, 0, 0, 0)
         application.addRow("Application", host_row)
         self._update_host_icon()
 
         self.local_panel = self._build_local()
         self.publish_panel = self._build_publish()
+        self.repository_panel = self._build_repository()
 
         self.result = QLabel()
         self.result.setWordWrap(True)
@@ -134,7 +142,8 @@ class CreatePage(QWidget):
         self.open_folder.setVisible(False)
         self.create_button = QPushButton("Create bundle")
         self.publish_button = QPushButton("Publish bundle")
-        for button in (self.create_button, self.publish_button):
+        self.repository_button = QPushButton("Create repository")
+        for button in (self.create_button, self.publish_button, self.repository_button):
             button.setMinimumSize(160, 44)
             font = button.font()
             font.setBold(True)
@@ -144,24 +153,33 @@ class CreatePage(QWidget):
         buttons.addWidget(self.open_folder)
         buttons.addWidget(self.create_button)
         buttons.addWidget(self.publish_button)
+        buttons.addWidget(self.repository_button)
 
         layout = QVBoxLayout(self)
         layout.addWidget(question)
         layout.addLayout(modes)
-        layout.addLayout(application)
+        layout.addWidget(self.application)
         layout.addWidget(self.local_panel)
         layout.addWidget(self.publish_panel)
+        layout.addWidget(self.repository_panel)
         layout.addStretch(1)
         layout.addLayout(buttons)
 
         self.host.currentIndexChanged.connect(self._on_host_changed)
         group.buttonToggled.connect(lambda *_: self._apply_mode())
-        for button in (self.from_release, self.from_source, self.pub_from_bundle, self.pub_from_source):
+        for button in (self.from_release, self.from_source, self.from_blueprint, self.pub_from_bundle, self.pub_from_source):
             button.toggled.connect(self._update_enabled)
+        self.from_blueprint.toggled.connect(self._blueprint_selected)
         self.bundle.currentIndexChanged.connect(self._bundle_chosen)
         self.version.textEdited.connect(lambda _: setattr(self, "_version_edited", True))
         self.create_button.clicked.connect(lambda: self.createRequested.emit(self.request()))
         self.publish_button.clicked.connect(lambda: self.publishRequested.emit(self.publish_request()))
+        self.repository_button.clicked.connect(
+            lambda: self.createRepositoryRequested.emit(
+                self.repository_folder.text().strip(), self.repository_name.text().strip(),
+                self.repository_logo.text().strip(),
+            )
+        )
         self.open_folder.clicked.connect(self._open_folder)
         self._apply_mode()
 
@@ -170,6 +188,7 @@ class CreatePage(QWidget):
     def _build_local(self) -> QWidget:
         self.from_release = QRadioButton("A published release")
         self.from_source = QRadioButton("A bundle source folder")
+        self.from_blueprint = QRadioButton("A new pipeline blueprint")
         self.from_release.setChecked(True)
         self.release = QComboBox()  # only releases that exist: nothing to mistype
         self.release.setMinimumContentsLength(28)
@@ -188,8 +207,11 @@ class CreatePage(QWidget):
         start = QGroupBox("Start from")
         form = QFormLayout(start)
         form.addRow(self.from_release, self.release)
-        form.addRow(self.from_source, with_browse(self.source, self))
-        form.addRow("Shared packages", with_browse(self.shared, self))
+        self.source_row = with_browse(self.source, self)
+        self.shared_row = with_browse(self.shared, self)
+        form.addRow(self.from_source, self.source_row)
+        form.addRow("Shared packages", self.shared_row)
+        form.addRow(self.from_blueprint)
         note = QLabel("The new bundle is made in the dev folder of the local releases folder: dev/<application>/<version tag>. "
                       "Edit it there, then override an application with it on the Status tab.")
         note.setWordWrap(True)
@@ -235,30 +257,73 @@ class CreatePage(QWidget):
         layout.addWidget(warning)
         return panel
 
+    def _build_repository(self) -> QWidget:
+        self.repository_folder = QLineEdit()
+        self.repository_folder.setPlaceholderText("Choose a folder for the new repository")
+        self.repository_name = QLineEdit()
+        self.repository_name.setPlaceholderText("Studio name")
+        self.repository_logo = QLineEdit()
+        self.repository_logo.setPlaceholderText("Optional PNG or SVG, up to 2 MiB")
+        logo_row = QWidget()
+        logo_layout = QHBoxLayout(logo_row)
+        logo_layout.setContentsMargins(0, 0, 0, 0)
+        logo_layout.addWidget(self.repository_logo, 1)
+        browse = QPushButton("Browse...")
+        browse.clicked.connect(self._browse_logo)
+        logo_layout.addWidget(browse)
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        group = QGroupBox("New studio repository")
+        form = QFormLayout(group)
+        form.addRow("Repository folder", with_browse(self.repository_folder, self))
+        form.addRow("Studio name", self.repository_name)
+        form.addRow("Logo (optional)", logo_row)
+        note = QLabel("Creates an empty config and connects this computer. Publish and select bundles before launching applications.")
+        note.setWordWrap(True)
+        layout.addWidget(group)
+        layout.addWidget(note)
+        return panel
+
+    def _browse_logo(self):
+        chosen, _ = QFileDialog.getOpenFileName(self, "Studio logo", self.repository_logo.text(), "Images (*.png *.svg)")
+        if chosen:
+            self.repository_logo.setText(chosen)
+
     # mode ----------------------------------------------------------------------------------------
 
     @property
     def mode(self) -> str:
+        if self.mode_repository.isChecked():
+            return REPOSITORY
         return PUBLISH if self.mode_publish.isChecked() else LOCAL
 
     def _apply_mode(self):
-        publishing = self.mode == PUBLISH
-        self.local_panel.setVisible(not publishing)
-        self.publish_panel.setVisible(publishing)
-        self.create_button.setVisible(not publishing)
-        self.publish_button.setVisible(publishing)
+        self.application.setVisible(self.mode != REPOSITORY)
+        self.local_panel.setVisible(self.mode == LOCAL)
+        self.publish_panel.setVisible(self.mode == PUBLISH)
+        self.repository_panel.setVisible(self.mode == REPOSITORY)
+        self.create_button.setVisible(self.mode == LOCAL)
+        self.publish_button.setVisible(self.mode == PUBLISH)
+        self.repository_button.setVisible(self.mode == REPOSITORY)
         self.show_result(True, "")
         self._update_enabled()
 
     def _update_enabled(self):
         release = self.from_release.isChecked()
         self.release.setEnabled(release and self.release.count() > 0)
-        self.source.setEnabled(not release)
-        self.shared.setEnabled(not release)
+        self.source_row.setEnabled(self.from_source.isChecked())
+        self.shared_row.setEnabled(self.from_source.isChecked())
         bundle = self.pub_from_bundle.isChecked()
         self.bundle.setEnabled(bundle and self.bundle.count() > 0)
         self.pub_source.setEnabled(not bundle)
         self.pub_shared.setEnabled(not bundle)
+
+    def _blueprint_selected(self, selected: bool):
+        if selected:
+            self.tag.setText("0.0.0-dev")
+        elif self.tag.text() == "0.0.0-dev":
+            self.tag.clear()
 
     # releases and bundles on offer ------------------------------------------------------------------
 
@@ -339,6 +404,8 @@ class CreatePage(QWidget):
         request = {"host": self.host.currentData(), "tag": self.tag.text().strip()}
         if self.from_release.isChecked():
             request["release"] = self.release.currentData() or ""
+        elif self.from_blueprint.isChecked():
+            request["blueprint"] = True
         else:
             request["source"] = self.source.text().strip()
             request["shared"] = [p for p in (self.shared.text().strip(),) if p]
@@ -358,6 +425,7 @@ class CreatePage(QWidget):
     def set_busy(self, busy: bool):
         self.create_button.setEnabled(not busy)
         self.publish_button.setEnabled(not busy)
+        self.repository_button.setEnabled(not busy)
         if busy:
             self.result.setStyleSheet("")
             self.result.setText("Publishing..." if self.mode == PUBLISH else "Creating...")

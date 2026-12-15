@@ -9,11 +9,19 @@ def start(host, series):
     """Load the bundle this session should use (local files only), expose it, and run its entry point.
 
     Returns None, loading nothing, when this host and series isn't enabled in the local config."""
-    from .localiser import NoBundleSelectedError, load_prepared_release, expose_environment, host_enabled
+    from .localiser import (
+        ConfigError, NoBundleSelectedError, cached_branding, load_prepared_release, expose_environment, host_enabled,
+        pipeline_config,
+    )
 
     if not host_enabled(host, series):
         print("TLS pipeline: {} {} is not enabled in the local config; not loading".format(host, series))
         return None
+    try:
+        os.environ["TLS_PIPELINE_STUDIO_NAME"] = cached_branding(pipeline_config(os.environ)).name
+    except (ConfigError, OSError) as exc:
+        os.environ["TLS_PIPELINE_STUDIO_NAME"] = "THE LINE"
+        print("TLS pipeline: WARNING could not read studio branding: {}".format(exc))
     try:
         release = load_prepared_release(host, series)
     except NoBundleSelectedError:

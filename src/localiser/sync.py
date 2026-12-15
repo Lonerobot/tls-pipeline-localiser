@@ -22,10 +22,11 @@ from .fsutil import atomic_write_text
 from .install import LocalRelease, _read_marker, ensure_release
 from .layout import CLONE_MARKER, DataLayout
 from .logs import log_event
-from .publisher import plan_bundle
+from .publisher import plan_bundle, require_bundle_entry
 from .resolve import override_variable
 
 SHARED_VARIABLE = "TLS_PIPELINE_SHARED_SOURCES"  # folders of shared packages a dev source gets on sys.path (os.pathsep list)
+MAX_LAUNCH_RELEASE = "TLS_PIPELINE_MAX_LAUNCH_RELEASE"
 _LEGACY_COPY = re.compile(r"^[0-9a-f]{8}$")  # what dev copies were named before dev sources ran in place
 
 
@@ -184,9 +185,12 @@ def dev_release(
         shared = []
         if not (source_path / python_root).is_dir():
             raise PublishError(f"python_root {python_root!r} not found in the clone {source_path}")
+        require_bundle_entry(host, source_path, python_root)
     else:
         shared = _shared_folders(environ)
-        python_root = plan_bundle(source_path, host, shared).python_root  # checks it can be published as it runs
+        plan = plan_bundle(source_path, host, shared)  # checks it can be published as it runs
+        python_root = plan.python_root
+        require_bundle_entry(host, source_path, python_root, plan.entries)
     log_event(logging.WARNING, "dev_source_in_use", host=host, source=source_path, shared=",".join(shared))
     return LocalisedRelease(
         host, series, f"dev-{source_path.name}", "dev", source_path,
@@ -202,7 +206,8 @@ def startup_release(
 
     1. TLS_PIPELINE_<HOST>_SOURCE: an unpublished bundle source folder (dev mode).
     2. TLS_PIPELINE_<HOST>_BUNDLE: a pinned, already installed release.
-    3. The release `sync` selected for this host and series.
+    3. For 3ds Max, the release captured by its launcher before native search paths were set.
+    4. The release `sync` selected for this host and series.
 
     A source or pin that can't be used is an error, never a quiet fallback to the default.
     """
@@ -212,6 +217,14 @@ def startup_release(
     pin = environ.get(override_variable(host), "").strip()
     if pin:
         return pinned_release(host, series, config, pin)
+    if host == "max" and (launch_release := environ.get(MAX_LAUNCH_RELEASE, "").strip()):
+        release_id = validate_id(launch_release, MAX_LAUNCH_RELEASE)
+        local = _read_marker(DataLayout(config.bundle_repository).release_dir(host, release_id), host, release_id)
+        if local is None or not local.python_root.is_dir():
+            raise ReleaseUnavailableError(
+                "the bundle selected when 3ds Max was launched is unavailable", host=host, release_id=release_id
+            )
+        return LocalisedRelease(host, series, release_id, "prepared", local.release_root, local.python_root)
     return prepared_release(host, series, config)
 
 

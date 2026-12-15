@@ -20,6 +20,7 @@ from localiser import (
     sync_release,
 )
 from localiser.__main__ import main
+from localiser.branding import refresh_branding
 from localiser.layout import CLONE_MARKER, DataLayout
 from localiser.resolve import override_variable
 from localiser.sync import SHARED_VARIABLE, source_variable
@@ -160,6 +161,16 @@ class StartupModeTests(WorkstationTestCase):
         self.assertEqual((release.release_id, release.python_root), ("dev-mine", clone.resolve() / "startup"))
         self.assertEqual(release.extra_paths, ())
 
+    def test_a_clone_missing_its_entry_is_rejected_before_launch(self):
+        clone = self.source_folder({"wrong/tool.py": "", CLONE_MARKER: json.dumps({"python_root": "."})})
+        with self.assertRaisesRegex(PublishError, "__init__.py"):
+            self.startup({source_variable("maya"): str(clone)})
+
+    def test_an_uncloned_source_missing_its_entry_is_rejected(self):
+        source = self.source_folder({"other/tool.py": ""})
+        with self.assertRaisesRegex(PublishError, "__init__.py"):
+            self.startup({source_variable("maya"): str(source)})
+
     def test_only_legacy_throwaway_copies_are_cleaned_never_clones(self):
         host_dir = DataLayout(self.data).dev / "maya"
         legacy, clone, other = host_dir / "0a1b2c3d", host_dir / "1a2b3c4d", host_dir / "my-fix"
@@ -219,6 +230,22 @@ class StartupModeTests(WorkstationTestCase):
         self.assertEqual(prepared_release("maya", SERIES, self.config).release_id, "1.1")
 
     # the host entry
+
+    def test_host_reads_cached_studio_name_without_accessing_the_repository(self):
+        document = json.loads((self.repo / "config.json").read_text(encoding="utf-8"))
+        document["studio"] = {"name": "Offline Studio"}
+        (self.repo / "config.json").write_text(json.dumps(document), encoding="utf-8")
+        refresh_branding(self.config)
+        entry = STRUCTURE / "THE-LINE" / "pipeline" / "__init__.py"
+        spec = importlib.util.spec_from_file_location("test_pipeline_brand", entry)
+        pipeline = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pipeline)
+        with patch.dict(sys.modules, {"test_pipeline_brand.localiser": sys.modules["localiser"]}), \
+                patch.dict(os.environ, {"TLS_PIPELINE": str(self.pipeline)}, clear=True), \
+                patch("localiser.repository.FolderRepository.read_text", side_effect=AssertionError("network access")), \
+                patch("localiser.branding.os.path.realpath", side_effect=AssertionError("remote path resolution")):
+            pipeline.start("maya", SERIES)
+            self.assertEqual(os.environ["TLS_PIPELINE_STUDIO_NAME"], "Offline Studio")
 
     def test_the_host_entry_runs_a_dev_source_and_says_so(self):
         entry = STRUCTURE / "THE-LINE" / "pipeline" / "__init__.py"

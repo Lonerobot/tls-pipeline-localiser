@@ -17,13 +17,14 @@ ICONS_DIR = Path(__file__).resolve().parent / "icons"
 class HostInfo:
     name: str  # the id used everywhere: config, folders, variables
     display_name: str
-    discovery_variable: str  # how a launcher overrides stub discovery; the default lookup needs no variable
+    discovery_variable: str  # how a launcher supplies bootstrap or native script discovery
     python_root: str = "."  # the bundle's entry-point folder, unless a bundle.json says otherwise
     shared_destination: str = "."  # where shared packages are merged into a bundle
     install_folder: str = ""  # under Program Files; where this host's versions are installed
     install_pattern: str = ""  # a regex whose first group is the series, matched against folder names
     executable: str = ""  # the program inside an install folder, with {series} filled in
     python_version: str | None = None  # external runtime required by the host; other DCCs bring their own
+    requires_python_entry: bool = True
 
     @property
     def icon(self) -> Path | None:
@@ -36,14 +37,20 @@ HOSTS: dict[str, HostInfo] = {
         "maya", "Maya", "PYTHONPATH", install_folder="Autodesk", install_pattern=r"^Maya(\d{4})$",
         executable="bin/maya.exe",
     ),
+    "max": HostInfo(
+        "max", "3ds Max", "ADSK_3DSMAX_STARTUPSCRIPTS_ADDON_DIR", install_folder="Autodesk",
+        install_pattern=r"^3ds Max (20(?:2[5-9]|[3-9]\d))$", executable="3dsmax.exe",
+    ),
     "nuke": HostInfo(
         "nuke", "Nuke", "NUKE_PATH", install_folder="", install_pattern=r"^Nuke(\d+\.\d+)v\d+$",
         executable="Nuke{series}.exe",
     ),
     "harmony": HostInfo(
-        "harmony", "Harmony", "TOONBOOM_GLOBAL_SCRIPT_LOCATION", install_folder="Toon Boom Animation", install_pattern=r"Toon Boom Harmony (\d{2}) Premium$",
+        "harmony", "Harmony", "TOONBOOM_GLOBAL_SCRIPT_LOCATION", install_folder="Toon Boom Animation",
+        install_pattern=r"^Toon Boom Harmony (\d{2}(?:\.\d+)?) Premium$",
         executable="win64/bin/HarmonyPremium.exe",
         python_version="3.9",
+        requires_python_entry=False,
     ),
     "blender": HostInfo(
         "blender",

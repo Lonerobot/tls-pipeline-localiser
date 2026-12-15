@@ -113,6 +113,20 @@ class BundlePlan:
     shared: tuple  # names of the shared packages merged in
 
 
+def require_bundle_entry(host: str, root: Path, python_root: str, entries=None, *, source: str | None = None) -> None:
+    """Require the entry the host bootstrap executes, either in a folder or a planned bundle."""
+    info = HOSTS.get(host)
+    if info is None or not info.requires_python_entry:
+        return
+    relative = Path(python_root) / "__init__.py"
+    exists = (root / relative).is_file() if entries is None else any(Path(name) == relative for name, _ in entries)
+    if not exists:
+        entry = f"{relative} in {source}" if source else str(root / relative)
+        raise PublishError(
+            f"bundle entry {entry} is missing; choose a host/version bundle folder containing __init__.py"
+        )
+
+
 def read_descriptor(source: Path, host: str) -> tuple[str, str]:
     """Return (python_root, shared_destination) for a bundle source.
 

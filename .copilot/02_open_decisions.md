@@ -2,6 +2,8 @@
 
 Working log for [01_design_brief.md](./01_design_brief.md). `[x]` = decided (by user); `[ ]` = open. Recommendations are marked as such, not as decisions.
 
+This log includes historical proposals and implementation notes; see [system documentation](../structure/DATA.md) for current workflows.
+
 ## Decided
 - [x] Releases are **zip bundles** (copy zip locally, then extract), not folder copies.
 - [x] AYON integration, project overrides and signing are deferred; AYON will later call the same core.
@@ -36,7 +38,7 @@ Working log for [01_design_brief.md](./01_design_brief.md). `[x]` = decided (by 
 - [x] **Dev mode**, built 2026-11-06: `TLS_PIPELINE_<HOST>_SOURCE` (plus `TLS_PIPELINE_SHARED_SOURCES`) lays an unpublished bundle source out like a release in `bundles/dev/<host>/` using the same planner as the publisher, with no zip, hash or remote. Precedence at startup: source, then pin, then the selected release; an unusable source or pin is an error, never a fallback. The pipeline entry prints a loud banner. See `structure/DATA.md`.
 - [ ] Remaining Nuke content to resolve later: 20 hard-coded `Y:/.../TheLine/0.0.2/...` references in `.nk` and `.gizmo` files.
 
-## Blueprint direction (2026-11-05; `structure/THE-LINE/pipeline/`, not yet implemented in `src/localiser/`)
+## System direction (historical, 2026-11-05)
 - [x] Config files are strict JSON; explanations live in `_comment*` keys, never `//` comments. Parsers ignore top-level keys starting with `_`.
 - [x] Config nests DCC versions under the host: `hosts[<host>][<dcc series>]`. `dcc_target` is gone; the series is the key. Series are `2026` (Maya), `5.2` (Blender), `17.0` (Nuke), not exact patch versions.
 - [x] Bundle location is `<root>/hosts/<host>/<bundle_version>` locally and on the remote. Remote version folders hold `pipeline.zip` + `manifest.json`.
@@ -45,9 +47,9 @@ Working log for [01_design_brief.md](./01_design_brief.md). `[x]` = decided (by 
 - [x] Environment variables: `TLS_PIPELINE` is the local pipeline root. The localiser then sets `TLS_PIPELINE_MAYA`, `TLS_PIPELINE_BLENDER` and `TLS_PIPELINE_NUKE` to the resolved bundle path for that host. This supersedes the `STUDIO_PIPELINE_<DCC>` placeholder, which was the TD release override.
 - [x] The TD bundle override is `TLS_PIPELINE_<HOST>_BUNDLE` (decided 2026-11-06, replacing the deferred `STUDIO_PIPELINE_<HOST>` placeholder; `TLS_PIPELINE_<HOST>` keeps the resolved path). See the 2026-11-06 section.
 - [x] `additional_paths`, `menu_label` and `documentation_url` are removed from the config. Extra Python paths and DCC UI setup are handled by the host-specific code inside the bundle, not by the localiser.
-- [x] Core moved to the blueprint shape (2026-11-05): `localise(host, series, config)`, nested studio config, `TLS_PIPELINE` / `TLS_PIPELINE_<HOST>`, `hosts/<host>/<version>` layout. The split of local vs remote config is implemented as proposed: local `config.json` is machine setup only; the remote `config.json` carries `hosts[<host>][<series>]`.
+- [x] Core moved to the system layout (2026-11-05): `localise(host, series, config)`, nested studio config, `TLS_PIPELINE` / `TLS_PIPELINE_<HOST>`, `hosts/<host>/<version>` layout. The split of local vs remote config is implemented as proposed: local `config.json` is machine setup only; the remote `config.json` carries `hosts[<host>][<series>]`.
 
-## Blueprint: open items (proposals, not decisions)
+## Historical system proposals (not decisions)
 - [x] **Override variable name:** `TLS_PIPELINE_<HOST>_BUNDLE` (2026-11-06).
 - [ ] **Split local and remote config roles.** Local `config.json`: static machine config (`remote_repository`, bundles root), read-only at runtime. Remote `config.json`: per host/series `bundle_version`. The last copy of the remote config is cached in `state/`, written per host or atomically, never edited in place. `bundle_repository` is the same for every entry, so *recommend* one top-level key.
 - [ ] **Series matching and misses.** Normalise the detected DCC version per host to a series. *Recommend* failing clearly with host and series when no entry matches, never a silent fallback.

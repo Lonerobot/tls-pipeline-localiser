@@ -41,7 +41,7 @@ class TrayAppTests(WorkstationTestCase):
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.publish("maya", "1.0")
+        self.publish("maya", "1.0", {"__init__.py": "", "tool.py": "VALUE = '1.0'\n"})
         self.write_studio_config({"maya": "1.0"})
         self.manager = None
 
@@ -94,6 +94,90 @@ class TrayAppTests(WorkstationTestCase):
         self.assertEqual(manager.level, self.model.LEVEL_IDLE)
         self.assertEqual(list(manager.window.settings.series_boxes), [("maya", SERIES)])  # installed here, not yet enabled
         self.assertFalse(manager.window.create.open_dev.isEnabled())
+
+    def test_create_new_repository_and_apply_branding(self):
+        manager = self.make_manager()
+        destination = self.tmp / "new repository"
+        logo = self.tmp / "studio.svg"
+        logo.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"/>', encoding="utf-8")
+        page = manager.window.create
+        manager.window.set_admin(True)
+        page.mode_repository.click()
+        page.repository_folder.setText(str(destination))
+        page.repository_name.setText("Example Studio")
+        page.repository_logo.setText(str(logo))
+        page.repository_button.click()
+        self.wait_for(lambda: not manager.busy and not manager._branding_inflight)
+        document = json.loads((destination / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(document["studio"], "Example Studio")
+        self.assertEqual((destination / logo.name).read_bytes(), logo.read_bytes())
+        self.assertEqual(document["hosts"], {})
+        self.assertEqual(manager.config.remote_repository, destination)
+        self.assertEqual(manager.launcher.windowTitle(), "Example Studio Launcher")
+        self.assertFalse(manager.launcher.logo.pixmap().isNull())
+        self.assertIn("Example Studio", manager.window.windowTitle())
+        with patch.object(manager.window, "show_error") as error:
+            manager.create_repository(str(destination), "Other", "")
+        error.assert_called_once()
+        self.assertEqual(json.loads((destination / "config.json").read_text())["studio"], "Example Studio")
+
+    def test_create_rejects_an_unrenderable_logo_before_writing(self):
+        manager = self.make_manager()
+        destination = self.tmp / "invalid logo repository"
+        logo = self.tmp / "bad.png"
+        logo.write_bytes(b"\x89PNG\r\n\x1a\nnot an image")
+        with patch.object(manager.window, "show_error") as error:
+            manager.create_repository(str(destination), "Studio", str(logo))
+        error.assert_called_once()
+        self.assertFalse((destination / "config.json").exists())
+
+    def test_png_logo_is_shown_and_bad_replacement_keeps_last_good_branding(self):
+        from PySide6.QtGui import QImage
+
+        image = QImage(20, 10, QImage.Format.Format_ARGB32)
+        image.fill(0xff00ff00)
+        logo = self.repo / "logo.png"
+        self.assertTrue(image.save(str(logo)))
+        original = logo.read_bytes()
+        document = json.loads((self.repo / "config.json").read_text(encoding="utf-8"))
+        document["studio"] = {"name": "Image Studio", "logo": "logo.png"}
+        (self.repo / "config.json").write_text(json.dumps(document), encoding="utf-8")
+        self.write_local()
+        manager = self.make_manager()
+        self.wait_for(lambda: not manager.busy and not manager._branding_inflight)
+        self.assertEqual(manager.branding.name, "Image Studio")
+        self.assertFalse(manager.launcher.logo.pixmap().isNull())
+        logo.write_bytes(b"\x89PNG\r\n\x1a\nnot an image")
+        manager.refresh_branding()
+        self.wait_for(lambda: not manager._branding_inflight)
+        self.assertEqual(manager.branding.name, "Image Studio")
+        self.assertIn("logo", manager.branding_problem)
+        from localiser.branding import cached_branding
+        self.assertEqual(cached_branding(manager.config).logo, original)
+
+    def test_missing_first_logo_shows_studio_name_and_warning(self):
+        document = json.loads((self.repo / "config.json").read_text(encoding="utf-8"))
+        document["studio"] = {"name": "New Studio", "logo": "missing.svg"}
+        (self.repo / "config.json").write_text(json.dumps(document), encoding="utf-8")
+        self.write_local()
+        manager = self.make_manager()
+        self.wait_for(lambda: not manager.busy and not manager._branding_inflight)
+        self.assertEqual(manager.launcher.logo.text(), "New Studio")
+        self.assertIn("logo", manager.window.settings.warning.text())
+
+    def test_svg_logo_is_rendered(self):
+        logo = self.repo / "logo.svg"
+        logo.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16">'
+                        '<rect width="32" height="16" fill="red"/></svg>', encoding="utf-8")
+        document = json.loads((self.repo / "config.json").read_text(encoding="utf-8"))
+        document["studio"] = {"name": "SVG Studio", "logo": "logo.svg"}
+        (self.repo / "config.json").write_text(json.dumps(document), encoding="utf-8")
+        self.write_local()
+        manager = self.make_manager()
+        self.wait_for(lambda: not manager.busy and not manager._branding_inflight)
+        self.assertEqual(manager.branding.name, "SVG Studio")
+        self.assertFalse(manager.launcher.logo.pixmap().isNull())
+        self.assertEqual(manager.branding_problem, "")
 
     def test_the_organisations_repository_locks_the_field_and_needs_no_first_run_setup(self):
         from PySide6.QtWidgets import QToolButton
@@ -241,6 +325,54 @@ class TrayAppTests(WorkstationTestCase):
         manager = self.make_manager()
         self.assertEqual(manager.launcher.findChildren(QLineEdit) + manager.launcher.findChildren(QCheckBox), [])
 
+    def test_launcher_stays_two_columns_wide_and_only_grows_downwards(self):
+        manager = self.make_manager()
+        launcher = manager.launcher
+        choices = [("max", "2027"), ("blender", "5.2"), ("maya", SERIES), ("nuke", "17.0"), ("harmony", "24")]
+        launcher.show_choices(choices[:4])
+        launcher.show()
+        self.qt.processEvents()
+        width, height = launcher.width(), launcher.height()
+        self.assertLessEqual(width, 200)
+        self.assertEqual(launcher.minimumWidth(), launcher.maximumWidth())
+        for index, choice in enumerate(choices[:4]):
+            row, column, _, _ = launcher.grid.getItemPosition(index)
+            self.assertEqual((row, column), divmod(index, 2))
+            self.assertTrue(launcher.tiles.rect().contains(launcher.buttons[choice].geometry()))
+        launcher.show_choices(choices)
+        self.qt.processEvents()
+        self.assertEqual(launcher.width(), width)
+        self.assertGreater(launcher.height(), height)
+        self.assertEqual(launcher.grid.getItemPosition(4)[:2], (2, 0))
+        launcher.show_choices(choices[:4])
+        self.qt.processEvents()
+        self.assertEqual((launcher.width(), launcher.height()), (width, height))
+        launcher.show_choices(choices[:1])
+        self.qt.processEvents()
+        self.assertEqual((launcher.width(), launcher.height()), (width, height))
+        launcher.hide()
+
+    def test_tray_host_actions_lead_the_menu_and_follow_enabled_installed_hosts(self):
+        self.write_local(hosts={"maya": [SERIES], "blender": ["5.2"], "nuke": ["17.0"]})
+        with patch.object(self.model, "detect_installed_series", lambda host, roots=None: {
+            "maya": [SERIES], "blender": ["5.2"],
+        }.get(host, [])):
+            manager = self.make_manager()
+            self.wait_for(lambda: not manager.busy)
+            manager._refresh_launcher()
+            self.assertEqual(list(manager.host_actions), list(manager.launcher.buttons))
+            actions = [a for a in manager.menu.actions() if not a.isSeparator()]
+            self.assertEqual([a.text() for a in actions[:3]], ["Run Blender 5.2", f"Run Maya {SERIES}", "Launcher"])
+            for choice, action in manager.host_actions.items():
+                self.assertFalse(action.icon().isNull())
+                with patch.object(self.app, "launch_host") as launch:
+                    action.trigger()
+                self.assertEqual(launch.call_args.args[:2], choice)
+            self.write_local(hosts={"maya": [SERIES]})
+            manager.reload()
+            self.assertEqual(list(manager.host_actions), [("maya", SERIES)])
+            self.assertEqual(manager.menu.actions()[0].text(), f"Run Maya {SERIES}")
+
     def test_the_tray_menu_leads_with_the_launcher_and_settings_opens_the_manager(self):
         manager = self.make_manager()
         actions = [a for a in manager.menu.actions() if not a.isSeparator()]
@@ -253,38 +385,37 @@ class TrayAppTests(WorkstationTestCase):
         manager.window.hide()
         manager.launcher.hide()
 
-    def test_plain_tray_click_opens_only_the_launcher(self):
+    def test_single_left_click_does_nothing_even_with_shift(self):
         manager = self.make_manager()
         manager.window.hide()
-        with patch.object(
-            self.app.QApplication, "keyboardModifiers", return_value=self.app.Qt.KeyboardModifier.ShiftModifier
-        ), patch.object(
+        with patch.object(manager.menu, "popup") as popup:
+            for modifier in (self.app.Qt.KeyboardModifier.NoModifier, self.app.Qt.KeyboardModifier.ShiftModifier):
+                with patch.object(self.app.QApplication, "queryKeyboardModifiers", return_value=modifier):
+                    manager._tray_activated(self.app.QSystemTrayIcon.ActivationReason.Trigger)
+                self.qt.processEvents()
+                self.assertFalse(manager.launcher.isVisible())
+                self.assertFalse(manager.window.isVisible())
+                popup.assert_not_called()
+
+    def test_double_click_opens_only_the_launcher(self):
+        manager = self.make_manager()
+        manager.window.hide()
+        with patch.object(manager.menu, "popup") as popup, patch.object(
             self.app.QApplication, "queryKeyboardModifiers", return_value=self.app.Qt.KeyboardModifier.NoModifier
         ):
             manager._tray_activated(self.app.QSystemTrayIcon.ActivationReason.Trigger)
+            manager._tray_activated(self.app.QSystemTrayIcon.ActivationReason.DoubleClick)
+            self.qt.processEvents()
+            popup.assert_not_called()
         self.assertTrue(manager.launcher.isVisible())
         self.assertFalse(manager.window.isVisible())
         manager.launcher.hide()
 
-    def test_shift_tray_click_opens_normal_settings_even_after_admin_mode(self):
+    def test_right_click_keeps_the_native_context_menu(self):
         manager = self.make_manager()
-        for was_admin in (False, True):
-            with self.subTest(was_admin=was_admin):
-                manager.window.set_admin(was_admin)
-                manager.window.hide()
-                manager.launcher.hide()
-                with patch.object(
-                    self.app.QApplication, "keyboardModifiers", return_value=self.app.Qt.KeyboardModifier.NoModifier
-                ), patch.object(
-                    self.app.QApplication, "queryKeyboardModifiers", return_value=self.app.Qt.KeyboardModifier.ShiftModifier
-                ):
-                    manager._tray_activated(self.app.QSystemTrayIcon.ActivationReason.Trigger)
-                self.assertTrue(manager.window.isVisible())
-                self.assertIs(manager.window.tabs.currentWidget(), manager.window.settings)
-                self.assertFalse(manager.window.admin)
-                self.assertFalse(manager.window.tabs.isTabVisible(manager.window.tabs.indexOf(manager.window.create)))
-                self.assertFalse(manager.window.settings.hosts_group.isHidden())
-                self.assertFalse(manager.launcher.isVisible())
+        manager._tray_activated(self.app.QSystemTrayIcon.ActivationReason.Context)
+        self.assertIs(manager.tray.contextMenu(), manager.menu)
+        self.assertFalse(manager.launcher.isVisible())
 
     def test_settings_displays_the_running_application_version_in_both_modes(self):
         original = self.qt.applicationVersion()
@@ -382,6 +513,10 @@ class TrayAppTests(WorkstationTestCase):
         toggle.click()
         self.assertEqual(status.override_boxes[("maya", SERIES)].currentText(), "mine")
         self.assertEqual(status.table.item(0, 0).background().color().name(), "#f0a030")
+        button = manager.launcher.buttons[("maya", SERIES)]
+        self.assertTrue(button.property("override"))
+        self.assertIn("Override: mine", button.toolTip())
+        self.assertEqual(button.grab().toImage().pixelColor(1, button.height() // 2).name(), "#f0a030")
         with patch.object(self.app, "launch_host") as launch:
             status.launch_buttons[("maya", SERIES)].click()
         launch.assert_called_once()
@@ -389,6 +524,7 @@ class TrayAppTests(WorkstationTestCase):
         self.assertEqual(manager2_overrides, {f"maya/{SERIES}": "mine"})
         status.override_buttons[("maya", SERIES)].click()  # off again
         self.assertEqual(self.app.read_overrides(manager.config), {})
+        self.assertFalse(manager.launcher.buttons[("maya", SERIES)].property("override"))
         self.assertNotEqual(status.table.item(0, 0).background().color().name(), "#f0a030")
         self.assertIsNone(status.table.cellWidget(0, 4))  # the drop-down goes, leaving the status text
         self.assertNotIn(("maya", SERIES), status.override_boxes)
@@ -448,6 +584,23 @@ class TrayAppTests(WorkstationTestCase):
         self.wait_for(lambda: not manager.creating)
         self.assertIn("Created", page.result.text())
 
+    def test_create_reports_when_a_parent_folder_has_no_bundle_entry(self):
+        self.write_local(hosts={"maya": [SERIES]})
+        manager = self.make_manager()
+        self.wait_for(lambda: not manager.busy)
+        parent = self.tmp / "bundle_sources"
+        nested = parent / "maya" / "1.0"
+        nested.mkdir(parents=True)
+        (nested / "__init__.py").write_text("", encoding="utf-8")
+        page = manager.window.create
+        page.from_source.setChecked(True)
+        page.source.setText(str(parent))
+        page.tag.setText("wrong")
+        page.create_button.click()
+        self.wait_for(lambda: not manager.creating and "__init__.py" in page.result.text())
+        self.assertIn("bundle folder", page.result.text())
+        self.assertFalse((manager.config.bundle_repository / "dev" / "maya" / "wrong").exists())
+
     def test_the_create_tab_asks_what_to_create_and_shows_only_that_form(self):
         self.write_local(hosts={"maya": [SERIES]})
         manager = self.make_manager()
@@ -456,6 +609,7 @@ class TrayAppTests(WorkstationTestCase):
         self.assertEqual(page.mode, "local")
         self.assertEqual(page.mode_local.title_label.text(), "A local pipeline bundle")
         self.assertEqual(page.mode_publish.title_label.text(), "Publish new studio bundle")
+        self.assertEqual(page.mode_repository.title_label.text(), "Create repository")
         self.assertTrue(page.mode_local.isChecked() and not page.mode_publish.isChecked())
         shown = lambda widget: widget.isVisibleTo(page)  # noqa: E731
         self.assertTrue(shown(page.local_panel) and shown(page.create_button))
@@ -465,8 +619,41 @@ class TrayAppTests(WorkstationTestCase):
         self.assertFalse(page.mode_local.isChecked())  # one at a time
         self.assertFalse(shown(page.local_panel) or shown(page.create_button))
         self.assertTrue(shown(page.publish_panel) and shown(page.publish_button))
+        page.mode_repository.click()
+        self.assertEqual(page.mode, "repository")
+        self.assertTrue(shown(page.repository_panel) and shown(page.repository_button))
+        self.assertFalse(shown(page.application) or shown(page.local_panel) or shown(page.publish_panel))
         page.mode_local.click()
         self.assertTrue(shown(page.local_panel))
+
+    def test_create_blueprint_works_without_a_published_release(self):
+        self.write_local()
+        manager = self.make_manager()
+        self.wait_for(lambda: not manager.busy)
+        page = manager.window.create
+        manager.window.set_admin(True)
+        page.from_blueprint.click()
+        self.assertEqual(page.tag.text(), "0.0.0-dev")
+        self.assertFalse(page.source_row.isEnabled())
+        self.assertFalse(page.shared_row.isEnabled())
+        self.assertFalse(page.release.isEnabled())
+        self.assertEqual(page.request(), {"host": "maya", "tag": "0.0.0-dev", "blueprint": True})
+        page.tag.setText("custom-dev")
+        page.from_source.click()
+        self.assertEqual(page.tag.text(), "custom-dev")
+        page.from_blueprint.click()
+        self.assertEqual(page.tag.text(), "0.0.0-dev")
+        page.create_button.click()
+        destination = self.root / "bundles" / "dev" / "maya" / "0.0.0-dev"
+        self.wait_for(lambda: (destination / ".tls-clone.json").is_file() and not manager.creating)
+        self.assertTrue((destination / "LineTools" / "menu.py").is_file())
+        self.assertTrue((destination / "README.md").is_file())
+        page.create_button.click()
+        self.wait_for(lambda: not manager.creating and "already exists" in page.result.text())
+        page.from_source.click()
+        self.assertEqual(page.tag.text(), "")
+        self.assertTrue(page.source_row.isEnabled())
+        self.assertTrue(page.shared_row.isEnabled())
 
     def test_the_host_icon_follows_the_application_for_both_source_folder_modes(self):
         from PySide6.QtGui import QIcon
@@ -487,6 +674,21 @@ class TrayAppTests(WorkstationTestCase):
                     self.assertEqual(page.host_icon.toolTip(), f"Selected application: {info.display_name}")
                     self.assertEqual(page.host_icon.pixmap().toImage(), QIcon(str(info.icon)).pixmap(40, 40).toImage())
                     self.assertEqual(request()["host"], host)
+
+    def test_three_create_choices_fit_the_existing_window_width(self):
+        from localiser_tray.create_page import CreatePage
+
+        page = CreatePage()
+        self.addCleanup(page.deleteLater)
+        page.resize(760, 520)
+        page.show()
+        self.qt.processEvents()
+        self.assertEqual(page.width(), 760)
+        for button in (page.mode_local, page.mode_publish, page.mode_repository):
+            for label in (button.title_label, button.info_label):
+                with self.subTest(text=label.text()):
+                    self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+        page.close()
 
     def test_the_dev_folder_shortcut_uses_the_configured_releases_folder_in_both_modes(self):
         from pathlib import Path
