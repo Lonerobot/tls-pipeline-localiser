@@ -7,7 +7,7 @@ from localiser.hosts import HOSTS
 from localiser.launch import supports_launch_console
 
 from . import model
-from .icons import brand_icon, level_icon, logo_pixmap, studio_logo_pixmap
+from .icons import status_icon, level_icon, logo_pixmap, studio_logo_pixmap
 from .notification import OVERRIDE_ACCENT
 
 BUTTON_SIZE = 56
@@ -38,7 +38,7 @@ class LauncherWindow(QWidget):
         super().__init__()
         self.setObjectName("launcher")
         self.setWindowTitle("THE LINE Launcher")
-        self.setWindowIcon(brand_icon())
+        self.setWindowIcon(status_icon(model.LEVEL_OK))
         self.setWindowFlag(Qt.WindowType.WindowMinMaxButtonsHint, False)
         self.setFixedWidth(CONTENT_WIDTH + 2 * MARGIN)
         self.setStyleSheet(STYLE)
@@ -67,7 +67,6 @@ class LauncherWindow(QWidget):
     def set_branding(self, branding):
         name = branding.name if branding else "THE LINE"
         self.setWindowTitle(f"{name} Launcher")
-        self.setWindowIcon(brand_icon(branding))
         logo = studio_logo_pixmap(branding, CONTENT_WIDTH, 80) or logo_pixmap(CONTENT_WIDTH)
         self.logo.clear()
         if logo is not None:

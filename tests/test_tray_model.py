@@ -117,6 +117,11 @@ class SummaryTests(WorkstationTestCase):
         self.assertEqual(model.overall([self.entry("update_available"), self.entry("offline")])[0], model.LEVEL_PROBLEM)
         self.assertEqual(model.overall([self.entry("current"), self.entry("error", message="x")])[0], model.LEVEL_PROBLEM)
 
+    def test_icon_is_red_for_a_problem_and_green_otherwise(self):
+        self.assertEqual(model.icon_level(model.LEVEL_PROBLEM), model.LEVEL_PROBLEM)
+        for level in (model.LEVEL_OK, model.LEVEL_UPDATE, model.LEVEL_IDLE):
+            self.assertEqual(model.icon_level(level), model.LEVEL_OK)
+
     def test_unsupported_is_not_a_problem_for_the_user(self):
         self.assertEqual(model.overall([self.entry("unsupported", None, None)])[0], model.LEVEL_OK)
 
@@ -135,6 +140,16 @@ class SummaryTests(WorkstationTestCase):
                 self.assertTrue(model.describe(self.entry(state, message="boom")))
         self.assertIn("1.0 -> 1.1", model.describe(self.entry("update_available")))
         self.assertEqual(model.describe(self.entry("error", message="boom")), "boom")
+
+    def test_admin_rows_distinguish_uninstalled_versions_from_disabled_installed_versions(self):
+        enabled = self.entry("current")
+        studio = {("maya", SERIES): "1.0", ("blender", "5.1"): "1.0", ("blender", "5.2"): "1.0"}
+        with patch.object(model, "detect_installed_series", return_value=["5.2"]) as detect:
+            rows = model.admin_rows([enabled], studio)
+        self.assertEqual(rows[0], enabled)
+        self.assertEqual(model.describe(rows[1]), "Not enabled on this computer - Blender 5.1 is not installed")
+        self.assertEqual(model.describe(rows[2]), "Not enabled on this computer")
+        detect.assert_called_once_with("blender")
 
     def test_the_change_message_names_each_host_and_says_to_restart(self):
         text = model.change_message([model.Change("maya", "2026", "1.0", "1.1"), model.Change("nuke", "17.0", None, "2.0")])

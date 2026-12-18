@@ -6,9 +6,11 @@ Sync resolves a studio selection for each host and application series, installs 
 
 ## Getting started
 
-The experimental Windows installer installs per user under `%LOCALAPPDATA%\Programs\TheLinePipeline`. It includes the tray app, Python runtime and host bootstrap code, but not bundle releases. New installations default to `P:\pipeline\repository` and store bundles under `%LOCALAPPDATA%\TheLine\pipeline\bundles`; existing configuration and bundles are retained on upgrade and uninstall.
+The experimental Windows installer installs per user under `%LOCALAPPDATA%\Programs\TheLinePipeline`. It includes the tray app, Python runtime and host bootstrap code, but not bundle releases. On first run, Settings defaults to the internal studio repository `P:\pipeline\repository` and `<Documents>\TheLine\pipeline\bundles`; both can be changed. Existing configuration and bundles are retained on upgrade and uninstall.
 
 Open the tray's **Settings** to connect to a folder or HTTPS repository. To create a shared repository, open admin mode and choose **Create repository** on the Create tab; enter a studio name and optionally a logo. Create a local bundle from a host blueprint, add your tools, then publish it and select the release. See [studio setup](structure/data/studio-branding-and-setup.md) and [bundle creation](structure/data/installing-for-a-user.md#the-tray-app).
+
+On a new installation, choose the installed application versions to use in Settings. If none are selected, the pipeline follows the studio's installed applications.
 
 Use the tray launcher to start an application with its pipeline environment. Double-click the tray icon for the launcher, or right-click for shortcuts and settings. Hold Shift when choosing **Settings...** for admin mode, which exposes bundle creation, publishing and studio release selection. The installer does not configure startup hooks for other launchers; optional per-user provisioning is described in [installation](structure/data/installing-for-a-user.md).
 

@@ -27,6 +27,16 @@ from .widgets import open_folder, with_browse
 LOCAL, PUBLISH, REPOSITORY = "local", "publish", "repository"
 ACCENT = "#49b7a5"
 
+
+def _folder_button(accessible_name: str) -> QToolButton:
+    button = QToolButton()
+    button.setIcon(folder_icon())
+    button.setIconSize(QSize(20, 20))
+    button.setAutoRaise(True)
+    button.setAccessibleName(accessible_name)
+    return button
+
+
 MODE_STYLE = """
 QPushButton#mode {
     background-color: #2b2b2b; border: 1px solid #484848; border-left: 4px solid #484848; text-align: left;
@@ -113,11 +123,7 @@ class CreatePage(QWidget):
         self.host_icon = QLabel()
         self.host_icon.setFixedSize(40, 40)
         self.host_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.open_dev = QToolButton()
-        self.open_dev.setIcon(folder_icon())
-        self.open_dev.setIconSize(QSize(20, 20))
-        self.open_dev.setAutoRaise(True)
-        self.open_dev.setAccessibleName("Open development bundles folder")
+        self.open_dev = _folder_button("Open development bundles folder")
         self.open_dev.clicked.connect(self._open_dev_folder)
         self.set_dev_folder(None)
         host_row = QWidget()
@@ -138,7 +144,7 @@ class CreatePage(QWidget):
 
         self.result = QLabel()
         self.result.setWordWrap(True)
-        self.open_folder = QPushButton("Open folder")
+        self.open_folder = _folder_button("Open result folder")
         self.open_folder.setVisible(False)
         self.create_button = QPushButton("Create bundle")
         self.publish_button = QPushButton("Publish bundle")
@@ -435,6 +441,7 @@ class CreatePage(QWidget):
         self.result.setStyleSheet("" if ok else "color: #d64545;")
         self.result.setText(text)
         self.folder = folder if ok else None
+        self.open_folder.setToolTip(f"Open folder:\n{self.folder}" if self.folder else "")
         self.open_folder.setVisible(bool(self.folder))
 
     def _open_folder(self):

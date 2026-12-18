@@ -5,7 +5,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QIcon, QImage, Q
 from localiser.errors import ConfigError
 from localiser.hosts import ICONS_DIR
 
-from .model import LEVEL_IDLE, LEVEL_OK, LEVEL_PROBLEM, LEVEL_UPDATE
+from .model import LEVEL_IDLE, LEVEL_OK, LEVEL_PROBLEM, LEVEL_UPDATE, icon_level
 
 LOGO = ICONS_DIR / "TheLineLogo.svg"
 
@@ -15,10 +15,6 @@ COLOURS = {
     LEVEL_UPDATE: "#e0a020",
     LEVEL_PROBLEM: "#d64545",
 }
-
-
-BRAND_BACKGROUND = "#FF391E"
-BRAND_FOREGROUND = "#F8F8F8"
 
 
 def _pixmap(colour: str, size: int, badge: bool, border: bool = True, text_colour: str = "white", text: str = "TL") -> QPixmap:
@@ -54,35 +50,10 @@ def level_icon(level: str, badge: bool = True) -> QIcon:
     return icon
 
 
-def brand_icon(branding=None) -> QIcon:
-    """The studio logo, or the bundled THE LINE logo, for windows and popups."""
-    icon = QIcon()
-    for size in (16, 24, 32, 48, 64, 128):
-        logo = studio_logo_pixmap(branding, size, size) if branding else None
-        logo = logo or logo_pixmap(size)
-        initials = "".join(word[0] for word in branding.name.split()[:2]).upper() if branding else "TL"
-        icon.addPixmap(logo or _pixmap(BRAND_BACKGROUND, size, True, border=False, text_colour=BRAND_FOREGROUND,
-                                     text=initials))
-    return icon
-
-
-def tray_icon(level: str, branding=None) -> QIcon:
-    """The brand badge with a dot in the corner coloured by state (grey nothing enabled, green current, amber
-    updates waiting, red a problem), so the tray icon is the logo and still says how things are."""
-    icon = QIcon()
-    colour = QColor(COLOURS.get(level, COLOURS[LEVEL_IDLE]))
-    for size in (16, 24, 32, 48, 64):
-        pixmap = brand_icon(branding).pixmap(size, size)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        radius = size * 0.24
-        centre = size - radius - size * 0.02
-        painter.setPen(QPen(QColor("#1b1d21"), max(1.0, size / 24)))  # a dark ring so the dot reads on the red
-        painter.setBrush(QBrush(colour))
-        painter.drawEllipse(QRectF(centre - radius, centre - radius, 2 * radius, 2 * radius))
-        painter.end()
-        icon.addPixmap(pixmap)
-    return icon
+def status_icon(level: str) -> QIcon:
+    """The icon for the tray, windows and popups: green when the pipeline is healthy, red when a bundle has a
+    problem. It never shows the studio logo."""
+    return level_icon(icon_level(level))
 
 
 def _rocket_pixmap(size: int, colour: str) -> QPixmap:
@@ -207,6 +178,25 @@ def admin_icon(colour: str = "#f0a030") -> QIcon:
         painter.setBrush(QBrush(QColor("#1b1d21")))
         painter.drawEllipse(QRectF(38, 30, 24, 24))  # the key hole: a round top and a stem
         painter.drawRect(QRectF(46, 48, 8, 24))
+        painter.end()
+        icon.addPixmap(pixmap)
+    return icon
+
+
+def globe_icon(colour: str = "#49a9ef") -> QIcon:
+    """A globe for an online repository."""
+    icon = QIcon()
+    for size in (16, 24, 32, 48):
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(size / 100, size / 100)
+        painter.setPen(QPen(QColor(colour), 6))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(QRectF(8, 8, 84, 84))
+        painter.drawEllipse(QRectF(30, 8, 40, 84))
+        painter.drawLine(8, 50, 92, 50)
         painter.end()
         icon.addPixmap(pixmap)
     return icon

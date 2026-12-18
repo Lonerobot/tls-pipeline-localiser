@@ -24,6 +24,7 @@ class TrayAppTests(WorkstationTestCase):
 
     def setUp(self):
         super().setUp()
+        from PySide6.QtCore import QStandardPaths
         from localiser_tray import app, model
 
         self.app, self.model = app, model
@@ -35,9 +36,13 @@ class TrayAppTests(WorkstationTestCase):
             "MAYA_APP_DIR": str(self.tmp / "maya"),
             "APPDATA": str(self.tmp / "appdata"),
         }
+        documents = QStandardPaths.StandardLocation.DocumentsLocation
+        writable_location = QStandardPaths.writableLocation
         for patcher in (
             patch("pathlib.Path.home", return_value=self.home),
             patch.object(model, "detect_installed_series", lambda host, roots=None: [SERIES] if host == "maya" else []),
+            patch("localiser_tray.window.QStandardPaths.writableLocation",
+                  side_effect=lambda location: str(self.tmp / "Documents") if location == documents else writable_location(location)),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -87,13 +92,65 @@ class TrayAppTests(WorkstationTestCase):
         self.wait_for(lambda: not manager.busy)  # the start-up check writes into the root; let it finish
         self.assertNotEqual(stub.read_text(encoding="utf-8"), "# stale\n")
 
-    def test_the_first_run_has_no_config_and_asks_for_the_repository(self):
+    def test_first_run_prefills_internal_repository_and_documents(self):
+        from localiser_tray.icons import status_icon
+
         manager = self.make_manager()
         self.assertIsNone(manager.config)
-        self.assertIn("repository", manager.window.settings.warning.text())
+        self.assertIn("save", manager.window.settings.warning.text())
         self.assertEqual(manager.level, self.model.LEVEL_IDLE)
+        self.assertEqual(manager.tray.icon().pixmap(32).toImage(), status_icon(self.model.LEVEL_OK).pixmap(32).toImage())
+        self.assertEqual([a.text() for a in manager.menu.actions() if a.text() == "Check for updates"], [])
         self.assertEqual(list(manager.window.settings.series_boxes), [("maya", SERIES)])  # installed here, not yet enabled
+        self.assertEqual(manager.window.settings.remote.text(), r"P:\pipeline\repository" if sys.platform == "win32" else "")
+        self.assertEqual(manager.window.settings.bundles.text(), str(self.tmp / "Documents" / "TheLine" / "pipeline" / "bundles"))
+        self.assertFalse((self.tmp / "Documents").exists())
+        self.assertIs(manager.window.tabs.currentWidget(), manager.window.settings)
         self.assertFalse(manager.window.create.open_dev.isEnabled())
+
+    def test_first_run_requires_a_studio_repository(self):
+        manager = self.make_manager()
+        manager.window.settings.remote.clear()
+        with patch.object(manager.window, "show_error") as error:
+            manager.window.settings.save.click()
+        error.assert_called_once()
+        self.assertFalse((self.root / "config.json").exists())
+
+    def test_managed_first_run_shows_settings_without_a_dialog(self):
+        self.environ["TLS_PIPELINE_REPOSITORY"] = str(self.repo)
+        manager = self.make_manager()
+        self.assertIs(manager.window.tabs.currentWidget(), manager.window.settings)
+        self.assertTrue(manager.window.isVisible())
+        self.assertTrue(manager.config.remote_locked)
+        self.assertEqual(manager.config.bundle_repository, self.tmp / "Documents" / "TheLine" / "pipeline" / "bundles")
+        self.assertNotIn("remote_repository", json.loads((self.root / "config.json").read_text(encoding="utf-8")))
+        self.wait_for(lambda: not manager.busy)
+
+    def test_missing_documents_requires_a_folder_and_keeps_managed_repository_locked(self):
+        self.environ["TLS_PIPELINE_REPOSITORY"] = str(self.repo)
+        with patch("localiser_tray.window.QStandardPaths.writableLocation", return_value=""):
+            manager = self.make_manager()
+        settings = manager.window.settings
+        self.assertIsNone(manager.config)
+        self.assertIn("Documents", settings.warning.text())
+        self.assertTrue(settings.remote.isReadOnly())
+        self.assertEqual(settings.remote.text(), str(self.repo))
+        with patch.object(manager.window, "show_error") as error:
+            settings.save.click()
+        error.assert_called_once()
+        self.assertFalse((self.root / "config.json").exists())
+        settings.bundles.setText(str(self.tmp / "chosen"))
+        settings.save.click()
+        self.wait_for(lambda: manager.config is not None and not manager.busy)
+        self.assertEqual(manager.config.bundle_repository, self.tmp / "chosen")
+        self.assertTrue(manager.config.remote_locked)
+
+    def test_existing_config_does_not_open_settings_at_start(self):
+        self.write_local()
+        manager = self.make_manager()
+        self.assertFalse(manager.window.isVisible())
+        self.assertEqual(manager.config.bundle_repository, self.root / "bundles")
+        self.wait_for(lambda: not manager.busy)
 
     def test_create_new_repository_and_apply_branding(self):
         manager = self.make_manager()
@@ -172,9 +229,8 @@ class TrayAppTests(WorkstationTestCase):
         self.assertEqual(manager.launcher.logo.pixmap().toImage(), logo_pixmap(CONTENT_WIDTH).toImage())
 
     def test_removing_a_cached_logo_restores_the_default(self):
-        from PySide6.QtGui import QIcon
         from localiser.branding import Branding, cached_branding
-        from localiser_tray.icons import logo_pixmap
+        from localiser_tray.icons import logo_pixmap, status_icon
         from localiser_tray.launcher import CONTENT_WIDTH
 
         logo = self.repo / "logo.svg"
@@ -195,7 +251,7 @@ class TrayAppTests(WorkstationTestCase):
         self.assertEqual(manager.branding_problem, "")
         self.assertEqual(manager.launcher.logo.pixmap().toImage(), logo_pixmap(CONTENT_WIDTH).toImage())
         self.assertEqual(manager.window.windowIcon().pixmap(32).toImage(),
-                         QIcon(logo_pixmap(128)).pixmap(32).toImage())
+                         status_icon(manager.level).pixmap(32).toImage())
         logo.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"/>', encoding="utf-8")
         manager.refresh_branding()
         self.wait_for(lambda: not manager._branding_inflight)
@@ -234,8 +290,6 @@ class TrayAppTests(WorkstationTestCase):
         self.assertEqual(manager.branding_problem, "")
 
     def test_the_organisations_repository_locks_the_field_and_needs_no_first_run_setup(self):
-        from PySide6.QtWidgets import QToolButton
-
         self.environ["TLS_PIPELINE_REPOSITORY"] = str(self.repo)
         manager = self.make_manager()
         self.wait_for(lambda: not manager.busy)
@@ -243,16 +297,55 @@ class TrayAppTests(WorkstationTestCase):
         self.assertIsNotNone(manager.config)
         self.assertTrue(manager.config.remote_locked)
         self.assertTrue(settings.remote.isReadOnly())
-        self.assertFalse(settings.remote_browse.isEnabled())
-        self.assertTrue(settings.remote.parentWidget().findChild(QToolButton).isEnabled())
+        self.assertFalse(settings.remote_choose.isEnabled())
+        self.assertTrue(settings.remote_open.isEnabled())
         self.assertFalse(settings.remote_note.isHidden())
         self.assertEqual(settings.remote.text(), str(self.repo))
         self.assertNotIn("remote_repository", settings.values()[1])
         self.assertNotIn("remote_repository", json.loads((self.root / "config.json").read_text(encoding="utf-8")))
 
-    def test_folder_shortcuts_open_current_locations_and_handle_web_repositories(self):
+    def test_https_status_follows_the_saved_repository_in_normal_and_admin_mode(self):
+        self.write_local(hosts={"maya": [SERIES]})
+        with patch.object(self.app.Manager, "refresh_branding"), \
+                patch.object(self.app.Manager, "refresh_releases"), \
+                patch.object(self.app.Manager, "_tick"), \
+                patch.object(self.app.Manager, "refresh_studio"):
+            manager = self.make_manager()
+            status = manager.window.status
+            self.assertTrue(status.https_icon.isHidden())
+            self.assertTrue(status.https_label.isHidden())
+            manager.window.settings.remote.setText("https://example.com/pipeline")
+            self.assertTrue(status.https_label.isHidden())  # unsaved edits are not the active repository
+
+            self.write_local(hosts={"maya": [SERIES]}, remote_repository="https://example.com/pipeline")
+            manager.reload()
+            self.assertFalse(status.https_icon.isHidden())
+            self.assertFalse(status.https_label.isHidden())
+            self.assertEqual(status.https_label.text(), "HTTPS")
+            self.assertEqual(status.https_icon.toolTip(), "linked to online repository")
+            self.assertEqual(status.https_label.toolTip(), "linked to online repository")
+            self.assertFalse(status.https_icon.pixmap().isNull())
+            manager.window.set_admin(True)
+            self.assertFalse(status.https_label.isHidden())
+            manager.window.set_admin(False)
+            self.assertFalse(status.https_label.isHidden())
+
+            self.write_local(hosts={"maya": [SERIES]}, remote_repository="http://localhost:8000")
+            manager.reload()
+            self.assertTrue(status.https_icon.isHidden())
+            self.assertTrue(status.https_label.isHidden())
+            self.write_local(hosts={"maya": [SERIES]})
+            manager.reload()
+            self.assertTrue(status.https_label.isHidden())
+            manager.environ["TLS_PIPELINE_REPOSITORY"] = "https://example.com/managed"
+            manager.reload()
+            self.assertFalse(status.https_label.isHidden())
+
+    def test_location_menus_choose_presets_and_open_current_folders(self):
         from pathlib import Path
-        from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit, QToolButton
+        from PySide6.QtCore import QStandardPaths
+        from PySide6.QtWidgets import QAbstractSpinBox, QLabel, QLineEdit, QToolButton
+        from localiser_tray.icons import globe_icon
         from localiser_tray.window import SettingsPage
 
         settings = SettingsPage()
@@ -262,42 +355,76 @@ class TrayAppTests(WorkstationTestCase):
             if not isinstance(edit.parentWidget(), QAbstractSpinBox)
         }
         self.assertEqual(location_fields, {settings.remote, settings.bundles})
-        remote_button = settings.remote.parentWidget().findChild(QToolButton)
-        self.assertFalse(remote_button.isEnabled())
+        self.assertIn("Studio pipeline repository", [label.text() for label in settings.findChildren(QLabel)])
+        self.assertEqual(
+            [action.text() for action in settings.remote_menu.actions()],
+            ["Choose location", "", "Go to folder"],
+        )
+        self.assertEqual(
+            [action.text() for action in settings.bundles_menu.actions()],
+            ["Set to Documents", "Set to AppData", "Choose location", "", "Go to folder"],
+        )
+        for edit in (settings.remote, settings.bundles):
+            self.assertFalse(edit.parentWidget().findChild(QToolButton).icon().isNull())
+        self.assertFalse(settings.remote_open.isEnabled())
+        self.assertTrue(settings.remote_globe.isHidden())
         settings.remote.setText("https://example.com/pipeline")
-        self.assertFalse(remote_button.isEnabled())
-        self.assertIn("web address", remote_button.toolTip())
-        settings.remote.setText(str(self.repo))
+        self.assertFalse(settings.remote_globe.isHidden())
+        self.assertEqual(settings.remote_globe.pixmap().toImage(), globe_icon().pixmap(20, 20).toImage())
+        self.assertIn("remote repository", settings.remote_globe.toolTip())
+        self.assertFalse(settings.remote_open.isEnabled())
+        self.assertIn("web address", settings.remote_open.toolTip())
+        with patch("localiser_tray.window.QFileDialog.getExistingDirectory", return_value=str(self.repo)):
+            settings.remote_choose.trigger()
+        self.assertEqual(settings.remote.text(), str(self.repo))
+        self.assertTrue(settings.remote_globe.isHidden())
+        with patch("localiser_tray.window.QFileDialog.getExistingDirectory", return_value=""):
+            settings.remote_choose.trigger()
+        self.assertEqual(settings.remote.text(), str(self.repo))
+        documents = self.tmp / "redirected documents"
+        appdata = self.tmp / "local appdata"
+        locations = {
+            QStandardPaths.StandardLocation.DocumentsLocation: str(documents),
+            QStandardPaths.StandardLocation.GenericDataLocation: str(appdata),
+        }
+        with patch("localiser_tray.window.QStandardPaths.writableLocation", side_effect=locations.get):
+            for action, base in zip(settings.bundles_menu.actions()[:2], (documents, appdata)):
+                action.trigger()
+                self.assertEqual(Path(settings.bundles.text()), base / "TheLine" / "pipeline" / "bundles")
+                self.assertEqual(settings.values()[1]["bundle_repository"], settings.bundles.text())
+        with patch("localiser_tray.window.QStandardPaths.writableLocation", return_value=""), \
+                patch("localiser_tray.window.QMessageBox.warning") as warning:
+            previous = settings.bundles.text()
+            settings.bundles_menu.actions()[0].trigger()
+        warning.assert_called_once()
+        self.assertEqual(settings.bundles.text(), previous)
         releases = self.tmp / "local releases"
         releases.mkdir()
-        settings.bundles.setText(str(releases))
+        with patch("localiser_tray.window.QFileDialog.getExistingDirectory", return_value=str(releases)):
+            settings.bundles_choose.trigger()
+        self.assertEqual(settings.bundles.text(), str(releases))
         with patch("localiser_tray.widgets.QDesktopServices.openUrl", return_value=True) as opened:
-            for edit in (settings.remote, settings.bundles):
-                button = edit.parentWidget().findChild(QToolButton)
-                self.assertEqual(button.text(), "")
-                self.assertFalse(button.icon().isNull())
-                button.click()
+            for edit, action in ((settings.remote, settings.remote_open), (settings.bundles, settings.bundles_open)):
+                action.trigger()
                 self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), Path(edit.text()).absolute())
         settings.bundles.clear()
-        self.assertFalse(settings.bundles.parentWidget().findChild(QToolButton).isEnabled())
+        self.assertFalse(settings.bundles_open.isEnabled())
 
     def test_folder_shortcuts_report_missing_folders_and_desktop_open_failures(self):
-        from PySide6.QtWidgets import QToolButton
         from localiser_tray.window import SettingsPage
 
         settings = SettingsPage()
         self.addCleanup(settings.deleteLater)
         missing = self.tmp / "not created"
         settings.bundles.setText(str(missing))
-        button = settings.bundles.parentWidget().findChild(QToolButton)
         with patch("localiser_tray.widgets.QMessageBox.warning") as warning, \
                 patch("localiser_tray.widgets.QDesktopServices.openUrl", return_value=False) as opened:
-            button.click()
+            settings.bundles_open.trigger()
             opened.assert_not_called()
             self.assertIn(str(missing), warning.call_args.args[2])
             self.assertFalse(missing.exists())
             settings.bundles.setText(str(self.repo))
-            button.click()
+            settings.bundles_open.trigger()
             opened.assert_called_once()
             self.assertIn("could not be opened", warning.call_args.args[2])
 
@@ -306,9 +433,15 @@ class TrayAppTests(WorkstationTestCase):
         settings = manager.window.settings
         settings.remote.setText(str(self.repo))
         settings.series_boxes[("maya", SERIES)].setChecked(True)
+        with patch("localiser_tray.window.QStandardPaths.writableLocation", return_value=str(self.tmp / "documents")):
+            settings.bundles_menu.actions()[0].trigger()
+        expected_bundles = self.tmp / "documents" / "TheLine" / "pipeline" / "bundles"
+        self.assertFalse(expected_bundles.exists())
         settings.save.click()
         self.wait_for(lambda: manager.config is not None and not manager.busy and manager.level == self.model.LEVEL_OK)
         self.assertEqual(manager.config.hosts, {"maya": (SERIES,)})
+        self.assertEqual(manager.config.bundle_repository, expected_bundles)
+        self.assertTrue(expected_bundles.is_dir())
         self.assertFalse((self.tmp / "maya" / "modules" / "TheLinePipeline.mod").exists())  # no per-user entries
         self.assertTrue((self.root / "bootstrap" / "maya" / "userSetup.py").is_file())  # but the code a launch needs
         table = manager.window.status.table
@@ -762,6 +895,33 @@ class TrayAppTests(WorkstationTestCase):
                 page.open_dev.click()
                 self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), dev_folder)
 
+    def test_result_folder_shortcut_matches_dev_folder_and_opens_each_result(self):
+        from pathlib import Path
+        from localiser_tray.create_page import CreatePage
+
+        page = CreatePage()
+        self.addCleanup(page.deleteLater)
+        self.assertEqual(page.open_folder.text(), "")
+        self.assertEqual(page.open_folder.iconSize(), page.open_dev.iconSize())
+        self.assertEqual(
+            page.open_folder.icon().pixmap(20, 20).toImage(),
+            page.open_dev.icon().pixmap(20, 20).toImage(),
+        )
+        self.assertTrue(page.open_folder.autoRaise())
+        self.assertTrue(page.open_folder.accessibleName())
+        with patch("localiser_tray.widgets.QDesktopServices.openUrl", return_value=True) as opened:
+            for mode in (page.mode_local, page.mode_publish, page.mode_repository):
+                mode.click()
+                folder = self.tmp / page.mode
+                folder.mkdir()
+                page.show_result(True, "Created", folder)
+                self.assertFalse(page.open_folder.isHidden())
+                self.assertIn(str(folder), page.open_folder.toolTip())
+                page.open_folder.click()
+                self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), folder)
+            page.show_result(False, "Failed", self.tmp)
+            self.assertTrue(page.open_folder.isHidden())
+
     def test_publishing_a_dev_bundle_asks_first_and_uses_its_name_as_the_version(self):
         from localiser import clone_bundle
 
@@ -915,7 +1075,8 @@ class TrayAppTests(WorkstationTestCase):
         self.enter_admin(manager)
         self.studio_ready(manager, ("maya", "2025"), 2)
         self.assertEqual(status.table.rowCount(), 2)
-        self.assertIn("Not enabled", status.table.item(1, 4).text())
+        self.assertEqual(status.table.item(1, 4).text(),
+                         "Not enabled on this computer - Maya 2025 is not installed")
         self.assertIsNone(status.table.cellWidget(1, 5))  # nothing to launch or override
         manager.window.close()
         self.assertEqual(status.table.rowCount(), 1)

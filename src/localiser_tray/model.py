@@ -69,7 +69,8 @@ def describe(entry: EntryStatus) -> str:
     if state == NO_BUNDLE:
         return "No studio bundle selected - the pipeline won't load"
     if state == NOT_ENABLED:
-        return "Not enabled on this computer"
+        detail = f" - {entry.message}" if entry.message else ""
+        return f"Not enabled on this computer{detail}"
     return entry.message or "Something went wrong"
 
 
@@ -86,11 +87,14 @@ def admin_rows(entries: list, studio: dict) -> list:
     config lists that isn't enabled here, so the studio release of any of them can be changed. `studio` maps
     (host, series) to its bundle version or None."""
     have = {(entry.host, entry.series) for entry in entries}
-    extra = [
-        EntryStatus(host, series, NOT_ENABLED, None, version)
-        for (host, series), version in sorted(studio.items())
-        if (host, series) not in have
-    ]
+    missing = [((host, series), version) for (host, series), version in sorted(studio.items())
+               if (host, series) not in have]
+    hosts = {host for (host, _), _ in missing if host in HOSTS}
+    installed = {host: set(detect_installed_series(host)) for host in hosts}
+    extra = []
+    for (host, series), version in missing:
+        message = f"{display_name(host)} {series} is not installed" if host in installed and series not in installed[host] else ""
+        extra.append(EntryStatus(host, series, NOT_ENABLED, None, version, message))
     return list(entries) + extra
 
 
@@ -113,6 +117,11 @@ def overall(entries: list) -> tuple[str, str]:
         subject = "application has" if empty == 1 else "applications have"
         return LEVEL_UPDATE, f"{empty} {subject} no studio bundle selected"
     return LEVEL_OK, "Pipeline is up to date"
+
+
+def icon_level(level: str) -> str:
+    """The level an icon shows: red when any bundle has a problem, otherwise green. Overrides never reach this."""
+    return LEVEL_PROBLEM if level == LEVEL_PROBLEM else LEVEL_OK
 
 
 def parse_time(value) -> datetime | None:

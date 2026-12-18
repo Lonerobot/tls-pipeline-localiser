@@ -11,6 +11,7 @@ How the folders in [`structure/`](.) relate, which script writes each one, and h
 - [Making a new bundle](data/making-a-new-bundle.md)
 - [What sync does](data/what-sync-does.md)
 - [Where the remote repository lives](data/where-the-remote-repository-lives.md)
+- [Testing a public GitHub repository](data/testing-a-github-repository.md)
 - [Studio branding and setup](data/studio-branding-and-setup.md)
 - [Running something other than the selected release](data/running-other-releases.md)
 - [Shared code](data/shared-code.md)

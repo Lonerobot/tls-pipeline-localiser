@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping
 
-from PySide6.QtCore import QLockFile, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QLockFile, QObject, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -39,18 +39,20 @@ from localiser.errors import ConfigError, LocaliserError
 from localiser.hosts import HOSTS, ICONS_DIR
 from localiser.install_code import pipeline_source
 from localiser.launch import launch_host
+from localiser.repository import WebRepository
 from localiser.studio import create_studio_repository
 
 from . import model
 from .blueprint import blueprint_sources
-from .icons import brand_icon, level_icon, studio_logo_pixmap, tray_icon, validate_logo_rendering
+from .icons import level_icon, status_icon, studio_logo_pixmap, validate_logo_rendering
 from .launcher import LauncherWindow
 from .notification import ACCENT, OVERRIDE_ACCENT, NotificationManager
 from .version import __version__
-from .window import MainWindow
+from .window import MainWindow, releases_location
 
 TICK_SECONDS = 60  # how often to ask whether a check is due; cheap, it only reads the status file
 APP_NAME = "THE LINE Pipeline"
+INTERNAL_STUDIO_REPOSITORY = r"P:\pipeline\repository"
 
 
 def apply_dark_theme(app: QApplication) -> None:
@@ -115,16 +117,16 @@ class Manager(QObject):
         self.level = model.LEVEL_IDLE
         self.summary = ""
         self._notified: set = set()
+        self._first_run = False
 
         self.window = MainWindow()
         self.launcher = LauncherWindow()
         self.notifications = NotificationManager()
-        self.tray = QSystemTrayIcon(tray_icon(self.level))
+        self.tray = QSystemTrayIcon(status_icon(self.level))
         self._build_menu()
         self.tray.activated.connect(self._tray_activated)
         self.launcher.launchRequested.connect(self.launch)
         self.launcher.consoleLaunchRequested.connect(lambda host, series: self.launch(host, series, show_console=True))
-        self.window.status.checkRequested.connect(lambda: self.start_cycle(manual=True))
         self.window.status.syncRequested.connect(lambda: self.start_cycle(manual=True, sync=True))
         self.window.status.launchRequested.connect(self.launch)
         self.window.status.overrideRequested.connect(self.change_override)
@@ -165,7 +167,6 @@ class Manager(QObject):
         menu.addSeparator()
         self.status_action = menu.addAction("Starting...")
         self.status_action.setEnabled(False)
-        self.check_action = menu.addAction("Check for updates", lambda: self.start_cycle(manual=True))
         self.sync_action = menu.addAction("Update now", lambda: self.start_cycle(manual=True, sync=True))
         menu.addSeparator()
         menu.addAction("Settings...", self.open_settings)
@@ -202,7 +203,7 @@ class Manager(QObject):
         self.reload()
         self.tray.show()
         self.timer.start(TICK_SECONDS * 1000)
-        if self.config is None:  # nothing to manage yet: the first run is the settings page
+        if self.config is None or self._first_run:
             self.window.show_settings()
         elif show_window:
             self.window.bring_to_front()
@@ -215,15 +216,23 @@ class Manager(QObject):
             self.root = pipeline_root(self.environ)
         except ConfigError:
             self.root = default_pipeline_root(self.environ)
-        if self.root is not None and not (self.root / "config.json").exists() and managed_repository(self.environ):
-            try:  # the organisation supplies the repository, so there is nothing to ask for on the first run
-                save_local_config(self.root / "config.json", {}, self.environ)
+        self._first_run = self.root is not None and not (self.root / "config.json").exists()
+        default_bundles = None
+        if self._first_run:
+            try:
+                default_bundles = releases_location(QStandardPaths.StandardLocation.DocumentsLocation)
+            except ValueError as exc:
+                self.problem = f"Cannot determine the Documents folder: {exc} Choose a local releases folder."
+        managed = managed_repository(self.environ)
+        if self.root is not None and self._first_run and managed and default_bundles is not None:
+            try:
+                save_local_config(self.root / "config.json", {"bundle_repository": default_bundles}, self.environ)
             except (ConfigError, OSError) as exc:
                 self.problem = str(exc)
         if self.root is None:
             self.problem = "No place to keep the pipeline could be found for this user."
         elif not (self.root / "config.json").exists():
-            self.problem = self.problem or "Set the pipeline repository below to get started."
+            self.problem = self.problem or "Review the settings below and save to get started."
         else:
             try:
                 self.config = load_local_config(self.root / "config.json", self.environ)
@@ -242,6 +251,19 @@ class Manager(QObject):
             warning = f"The pipeline files are missing from {self.root}; applications can't load it until it is installed."
         self.settings_warning = warning
         self.window.settings.load(self.config, model.host_choices(self.config), warning)
+        remote = self.config.remote_repository if self.config else None
+        self.window.status.set_https(isinstance(remote, WebRepository) and remote.base_url.startswith("https://"))
+        if self.config is None and self._first_run:
+            settings = self.window.settings
+            if default_bundles is not None:
+                settings.bundles.setText(str(default_bundles))
+            if managed:
+                settings.remote.setText(managed)
+                settings.remote.setReadOnly(True)
+                settings.remote_choose.setEnabled(False)
+                settings.remote_note.setVisible(True)
+            elif sys.platform == "win32":
+                settings.remote.setText(INTERNAL_STUDIO_REPOSITORY)
         self._load_branding()
         if self.config:
             self.refresh_branding()
@@ -312,9 +334,9 @@ class Manager(QObject):
     def _set_busy(self, busy: bool):
         self.busy = busy
         self.window.status.set_busy(busy)
-        for action in (self.check_action, self.sync_action):
-            action.setEnabled(not busy)
+        self.sync_action.setEnabled(not busy)
         if busy:
+            self.status_action.setVisible(True)
             self.status_action.setText("Updating..." if self._syncing else "Checking...")
             self.window.show_progress("Updating..." if self._syncing else "Checking...")
         else:
@@ -363,9 +385,12 @@ class Manager(QObject):
 
     def _set_level(self, level: str, summary: str):
         self.level, self.summary = level, summary
-        self.tray.setIcon(tray_icon(level, self.branding))
+        self.tray.setIcon(status_icon(level))
+        self.window.set_level(level)
+        self.launcher.setWindowIcon(status_icon(level))
         self.tray.setToolTip(f"{self.app_name}\n{summary}")
         self.status_action.setText(summary)
+        self.status_action.setVisible(level != model.LEVEL_OK)  # a healthy pipeline needs no status line
 
     def _tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
@@ -612,7 +637,7 @@ class Manager(QObject):
 
     def notify(self, title: str, message: str = "", icon=None, duration: int = 4000, accent: str = ACCENT):
         """A popup above the taskbar; with no icon given it carries the pipeline's own."""
-        self.notifications.show(title, message, icon if icon is not None else brand_icon(self.branding), duration, accent)
+        self.notifications.show(title, message, icon if icon is not None else status_icon(self.level), duration, accent)
 
     # settings ------------------------------------------------------------------------------------
 
@@ -688,6 +713,9 @@ class Manager(QObject):
         if not folder:
             self.window.show_error("Can't create repository", "Choose a repository folder.")
             return
+        if self.config is None and not self.window.settings.bundles.text().strip():
+            self.window.show_error("Can't create repository", "Choose a local releases folder in Settings.")
+            return
         try:
             path = create_studio_repository(Path(folder), name, Path(logo) if logo else None, validate_logo_rendering)
         except (ConfigError, OSError) as exc:
@@ -708,6 +736,9 @@ class Manager(QObject):
         """Write the config and the per-application entries in one step, then update straight away."""
         if self.root is None:
             self.window.show_error("Can't save", self.problem)
+            return
+        if self.config is None and not other.get("bundle_repository"):
+            self.window.show_error("Can't save settings", "Choose a local releases folder.")
             return
         try:
             apply_hosts(self.root, hosts, other, self.environ)

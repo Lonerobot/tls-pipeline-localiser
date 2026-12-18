@@ -8,8 +8,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from localiser.config import load_local_config
-
 INSTALLER = Path(__file__).resolve().parents[1] / "packaging" / "windows" / "TheLinePipeline.iss"
 
 
@@ -69,12 +67,12 @@ class WindowsInstallerTests(unittest.TestCase):
                 "var\n"
                 "  Raised: Boolean;\n"
                 "begin\n"
-                f"  InitializePipelineConfig({quoted(root)});\n"
-                f"  InitializePipelineConfig({quoted(root)});\n"
-                f"  InitializePipelineConfig({quoted(existing_root)});\n"
+                f"  InitializePipelineFolders({quoted(root)});\n"
+                f"  InitializePipelineFolders({quoted(root)});\n"
+                f"  InitializePipelineFolders({quoted(existing_root)});\n"
                 "  Raised := False;\n"
                 "  try\n"
-                f"    InitializePipelineConfig({quoted(blocked)});\n"
+                f"    InitializePipelineFolders({quoted(blocked)});\n"
                 "  except\n"
                 "    Raised := True;\n"
                 "  end;\n"
@@ -95,9 +93,8 @@ class WindowsInstallerTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertTrue(marker.is_file(), log.read_text(encoding="utf-8-sig") if log.exists() else ran.stderr)
-            config = load_local_config(root / "config.json", {})
-            self.assertEqual(config.remote_repository, Path(r"P:\pipeline\repository"))
-            self.assertEqual(config.bundle_repository, root / "bundles")
-            self.assertTrue(config.bundle_repository.is_dir())
+            self.assertFalse((root / "config.json").exists())
+            self.assertTrue(root.is_dir())
+            self.assertFalse((root / "bundles").exists())
             self.assertEqual(existing_file.read_bytes(), existing)
             self.assertFalse((existing_root / "bundles").exists())

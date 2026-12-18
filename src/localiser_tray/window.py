@@ -1,13 +1,15 @@
 """The pipeline manager window: what each application is running, and the settings behind it."""
 from datetime import datetime
+from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, QStandardPaths, Qt, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -22,6 +25,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -31,8 +35,8 @@ from localiser.hosts import HOSTS
 
 from . import model
 from .create_page import CreatePage
-from .icons import COLOURS, admin_icon, brand_icon, level_icon, rocket_icon
-from .widgets import open_folder_button, with_browse
+from .icons import COLOURS, admin_icon, folder_icon, globe_icon, level_icon, rocket_icon, status_icon
+from .widgets import open_folder
 
 STATE_LEVEL = {
     "current": model.LEVEL_OK,
@@ -51,8 +55,14 @@ def location_text(location) -> str:
     return getattr(location, "location", None) or str(location)
 
 
+def releases_location(location: QStandardPaths.StandardLocation) -> Path:
+    base = QStandardPaths.writableLocation(location)
+    if not base:
+        raise ValueError("The requested user folder could not be found.")
+    return Path(base) / "TheLine" / "pipeline" / "bundles"
+
+
 class StatusPage(QWidget):
-    checkRequested = Signal()
     syncRequested = Signal()
     launchRequested = Signal(str, str)  # host, series
     overrideRequested = Signal(str, str, object)  # host, series, the clone tag to launch from, or None to clear
@@ -70,6 +80,13 @@ class StatusPage(QWidget):
         self.studio_boxes = {}
         self.summary = QLabel()
         self.summary.setStyleSheet("font-size: 15px; font-weight: bold;")
+        self.https_icon = QLabel()
+        self.https_icon.setPixmap(globe_icon().pixmap(22, 22))
+        self.https_label = QLabel("HTTPS")
+        self.https_label.setStyleSheet("color: #49a9ef; font-weight: bold;")
+        for widget in (self.https_icon, self.https_label):
+            widget.setToolTip("linked to online repository")
+            widget.setVisible(False)
         self.admin_icon = QLabel()
         self.admin_icon.setPixmap(admin_icon().pixmap(22, 22))
         self.admin_label = QLabel("ADMIN MODE")
@@ -87,22 +104,25 @@ class StatusPage(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(len(COLUMNS) - 2, QHeaderView.ResizeMode.Stretch)
-        self.check = QPushButton("Check now")
         self.sync = QPushButton("Update now")
-        self.check.clicked.connect(self.checkRequested)
         self.sync.clicked.connect(self.syncRequested)
         buttons = QHBoxLayout()
         buttons.addWidget(self.checked, 1)
-        buttons.addWidget(self.check)
         buttons.addWidget(self.sync)
         heading = QHBoxLayout()
         heading.addWidget(self.summary, 1)
+        heading.addWidget(self.https_icon)
+        heading.addWidget(self.https_label)
         heading.addWidget(self.admin_icon)
         heading.addWidget(self.admin_label)
         layout = QVBoxLayout(self)
         layout.addLayout(heading)
         layout.addWidget(self.table, 1)
         layout.addLayout(buttons)
+
+    def set_https(self, https: bool):
+        self.https_icon.setVisible(https)
+        self.https_label.setVisible(https)
 
     def set_admin(self, admin: bool):
         self.admin = admin
@@ -249,7 +269,6 @@ class StatusPage(QWidget):
         return self._tinted(cell, bool(override))
 
     def set_busy(self, busy: bool):
-        self.check.setEnabled(not busy)
         self.sync.setEnabled(not busy and self.table.rowCount() > 0)
         if busy:
             self.checked.setText("Working...")
@@ -280,13 +299,22 @@ class SettingsPage(QWidget):
 
         locations = QGroupBox("Locations and updates")
         form = QFormLayout(locations)
-        form.addRow("Pipeline repository", self._with_browse(self.remote))
-        self.remote_browse = self.remote.parentWidget().findChild(QPushButton)
+        remote_row, self.remote_menu, self.remote_choose, self.remote_open = self._location_row(self.remote)
+        self.remote_globe = QLabel()
+        self.remote_globe.setPixmap(globe_icon().pixmap(20, 20))
+        self.remote_globe.setToolTip("Applications are bound to a remote repository")
+        self.remote_globe.setVisible(False)
+        remote_row.layout().insertWidget(1, self.remote_globe)
+        self.remote.textChanged.connect(self._show_remote_globe)
+        form.addRow("Studio pipeline repository", remote_row)
         self.remote_note = QLabel(f"Controlled by your organisation ({REPOSITORY_VARIABLE}); it can't be changed here.")
         self.remote_note.setStyleSheet("color: #e08a1e;")
         self.remote_note.setVisible(False)
         form.addRow("", self.remote_note)
-        form.addRow("Local releases folder", self._with_browse(self.bundles))
+        bundles_row, self.bundles_menu, self.bundles_choose, self.bundles_open = self._location_row(
+            self.bundles, local_releases=True
+        )
+        form.addRow("Local releases folder", bundles_row)
         form.addRow("Check every", self.interval)
         form.addRow("", self.auto_sync)
 
@@ -309,10 +337,61 @@ class SettingsPage(QWidget):
         layout.addStretch(1)
         layout.addLayout(buttons)
 
-    def _with_browse(self, edit: QLineEdit) -> QWidget:
-        row = with_browse(edit, self)
-        row.layout().addWidget(open_folder_button(edit, self))
-        return row
+    def _location_row(self, edit: QLineEdit, local_releases: bool = False):
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(edit, 1)
+        button = QToolButton()
+        button.setIcon(folder_icon())
+        button.setIconSize(QSize(20, 20))
+        button.setAccessibleName("Location options")
+        button.setToolTip("Location options")
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(button)
+        button.setMenu(menu)
+        if local_releases:
+            for name, location in (
+                ("Set to Documents", QStandardPaths.StandardLocation.DocumentsLocation),
+                ("Set to AppData", QStandardPaths.StandardLocation.GenericDataLocation),
+            ):
+                action = menu.addAction(name)
+                action.triggered.connect(lambda _=False, loc=location: self._set_releases_location(edit, loc))
+        choose = menu.addAction("Choose location")
+        choose.triggered.connect(lambda: self._choose_location(edit))
+        menu.addSeparator()
+        go = menu.addAction("Go to folder")
+        go.triggered.connect(lambda: open_folder(edit.text().strip(), self))
+
+        def update():
+            text = edit.text().strip()
+            web = QUrl(text).scheme().lower() in ("http", "https")
+            go.setEnabled(bool(text) and not web)
+            go.setToolTip(
+                "The repository is a web address, not a local or network folder" if web
+                else "Go to folder" if text else "Choose a folder first"
+            )
+
+        edit.textChanged.connect(update)
+        update()
+        layout.addWidget(button)
+        return row, menu, choose, go
+
+    def _show_remote_globe(self, text: str):
+        self.remote_globe.setVisible(QUrl(text.strip()).scheme().lower() in ("http", "https"))
+
+    def _choose_location(self, edit: QLineEdit):
+        chosen = QFileDialog.getExistingDirectory(self, "Choose a folder", edit.text() or str(Path.home()))
+        if chosen:
+            edit.setText(str(Path(chosen)))
+
+    def _set_releases_location(self, edit: QLineEdit, location: QStandardPaths.StandardLocation):
+        try:
+            path = releases_location(location)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Cannot set location", str(exc))
+            return
+        edit.setText(str(path))
 
     def load(self, config, choices, warning: str = ""):
         """Fill the form from the saved config and the versions found on this computer."""
@@ -345,7 +424,7 @@ class SettingsPage(QWidget):
         self.remote.setText(location_text(config.remote_repository) if config else "")
         locked = bool(config and config.remote_locked)
         self.remote.setReadOnly(locked)
-        self.remote_browse.setEnabled(not locked)
+        self.remote_choose.setEnabled(not locked)
         self.remote_note.setVisible(locked)
         self.bundles.setText(str(config.bundle_repository) if config else "")
         self.interval.setValue(config.check_interval_minutes if config else 240)
@@ -384,7 +463,7 @@ class MainWindow(QMainWindow):
         self.admin = False
         self.brand_name = "THE LINE"
         self.setWindowTitle(self.TITLE)
-        self.setWindowIcon(brand_icon())
+        self.setWindowIcon(status_icon(model.LEVEL_OK))
         self.resize(760, 520)
         self.status = StatusPage()
         self.create = CreatePage()
@@ -419,7 +498,9 @@ class MainWindow(QMainWindow):
     def set_branding(self, branding):
         self.brand_name = branding.name
         self.setWindowTitle(f"{branding.name} Pipeline" + (" - ADMIN MODE" if self.admin else ""))
-        self.setWindowIcon(brand_icon(branding))
+
+    def set_level(self, level: str):
+        self.setWindowIcon(status_icon(level))
 
     def on_revert(self, callback):
         self._reload = callback
