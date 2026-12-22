@@ -24,6 +24,7 @@ from .layout import DataLayout
 from .logs import log_event
 from .resolve import SOURCE_LAST_KNOWN, _load_studio_config, resolve_release
 from .sync import clear_prepared, prepared_release, sync_release
+from .tvpaint import deployment_current
 
 STATUS_VERSION = 1
 
@@ -103,6 +104,13 @@ def check_entry(host: str, series: str, config: LocalConfig, environ: Mapping[st
         return EntryStatus(host, series, NOT_PREPARED, None, target.release_id, "run sync")
     if selected != target.release_id:
         return EntryStatus(host, series, UPDATE_AVAILABLE, selected, target.release_id)
+    if host == "tvpaint":
+        try:
+            deployed = deployment_current(DataLayout(config.bundle_repository), series, selected, environ)
+        except LocaliserError as exc:
+            return EntryStatus(host, series, ERROR, selected, target.release_id, str(exc))
+        if not deployed:
+            return EntryStatus(host, series, UPDATE_AVAILABLE, selected, target.release_id, "TVPaint profiles need deployment")
     return EntryStatus(host, series, CURRENT, selected, target.release_id)
 
 

@@ -22,6 +22,7 @@ class Resolution:
     series: str
     release_id: str
     source: str
+    studio_name: str | None = None
 
 
 def override_variable(host: str) -> str:
@@ -44,10 +45,11 @@ def resolve_release(
     if override:
         release_id = validate_id(override, variable)
         log_event(logging.WARNING, "override_in_use", host=host, release=release_id, variable=variable)
-        return Resolution(host, series, release_id, SOURCE_OVERRIDE)
+        studio_name = _load_studio_config(host, config, layout)[0].studio.name if host == "tvpaint" else None
+        return Resolution(host, series, release_id, SOURCE_OVERRIDE, studio_name)
 
     studio, source = _load_studio_config(host, config, layout)
-    return Resolution(host, series, studio.bundle_version(host, series), source)
+    return Resolution(host, series, studio.bundle_version(host, series), source, studio.studio.name)
 
 
 def _load_studio_config(host, config, layout):

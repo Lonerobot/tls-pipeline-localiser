@@ -1,8 +1,8 @@
 # THE LINE Pipeline Localiser
 
-The localiser publishes, synchronises and launches versioned pipeline bundles for Maya, 3ds Max, Nuke, Harmony and Blender. The core is Python-standard-library-only; the optional tray app manages updates, settings and launches.
+The localiser publishes, synchronises and launches versioned pipeline bundles for Maya, 3ds Max, Nuke, Harmony and Blender, and deploys TVPaint profile files. The core is Python-standard-library-only; the optional tray app manages updates, settings and launches.
 
-Sync resolves a studio selection for each host and application series, installs and verifies the bundle, then atomically selects it. Hosts start from the prepared local selection without network access. Releases are immutable, failed updates leave the previous selection usable, and running applications keep their current release until restarted.
+Sync resolves a studio selection for each host and application series, installs and verifies the bundle, then atomically selects it. Hosts start from the prepared local selection without network access. Releases are immutable, failed updates leave the previous selection usable, and running applications keep their current release until restarted. TVPaint is different: sync reconciles bundle files in existing user profiles, overwriting matching paths and removing previously managed files no longer in the bundle; a failed deployment can leave partial changes.
 
 ## Getting started
 
@@ -37,6 +37,8 @@ Omit `--pipeline` when `TLS_PIPELINE` is set. `check` returns 0 when current, 1 
 `pull <host> <release>` installs without selecting. `TLS_PIPELINE_<HOST>_BUNDLE` pins an installed release for a session, while `TLS_PIPELINE_<HOST>_SOURCE` runs an unpublished source in place. See [release overrides](structure/data/running-other-releases.md), [environment variables and AYON examples](structure/data/environment-variables.md), and [bundle publishing](structure/data/making-a-new-bundle.md).
 
 Harmony requires a separate 64-bit Python 3.9 installation for its internal console; see [Harmony setup](structure/data/bundle-layout.md#harmony). The 3ds Max host ID is `max`; older configurations and releases using another ID are not migrated automatically. See [Max setup](structure/data/bundle-layout.md#3ds-max).
+
+TVPaint uses profile deployment rather than a launcher. See its [blueprint](src/localiser_tray/blueprints/tvpaint/README.md) for the profile layout, George scripts, and overwrite behavior.
 
 ## Repository
 

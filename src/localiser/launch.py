@@ -29,6 +29,8 @@ def launch_environment(
 ) -> dict[str, str]:
     """The environment for one launch of `host` `series`: `environ` (a pin, a dev source or shared folders may
     already be in it) plus the pipeline root and the host's startup/script discovery variable. Reads local state only."""
+    if host in HOSTS and not HOSTS[host].supports_launch:
+        raise LocaliserError(f"{HOSTS[host].display_name} uses profile deployment; start it normally")
     env = dict(os.environ if environ is None else environ)
     if host == "max":
         env.pop(MAX_LAUNCH_RELEASE, None)

@@ -161,9 +161,10 @@ class StatusPage(QWidget):
         self.table.setRowCount(len(rows))
         for row, entry in enumerate(rows):
             enabled_here = entry.state != model.NOT_ENABLED
-            override = self.overrides.get(f"{entry.host}/{entry.series}") if enabled_here else None
-            tags = list(self.clones.get(entry.host, ()))
             info = HOSTS.get(entry.host)
+            can_launch = info is None or info.supports_launch
+            override = self.overrides.get(f"{entry.host}/{entry.series}") if enabled_here and can_launch else None
+            tags = list(self.clones.get(entry.host, ()))
             name = QTableWidgetItem(model.display_name(entry.host))
             if info and info.icon:
                 name.setIcon(QIcon(str(info.icon)))
@@ -188,7 +189,7 @@ class StatusPage(QWidget):
                 self.table.setCellWidget(row, len(cells) - 1, self._override_picker(entry, override, tags))
             else:
                 self.table.removeCellWidget(row, len(cells) - 1)
-            if enabled_here:
+            if enabled_here and can_launch:
                 self.table.setCellWidget(row, len(cells), self._actions(entry, override, tags))
             else:
                 self.table.removeCellWidget(row, len(cells))

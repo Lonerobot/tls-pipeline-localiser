@@ -68,6 +68,28 @@ class CloneTests(WorkstationTestCase):
         self.assertTrue((clone / "tls_common" / "__init__.py").is_file())
         self.assertEqual((clone / "__init__.py").read_text(), "VALUE = 'source'\n")
 
+    def test_cloning_an_ordinary_source_keeps_its_gitkeep_files(self):
+        source = self.source_folder({"__init__.py": "", "empty/.gitkeep": "user file"})
+        clone = clone_bundle(self.config, "maya", "source", source=source)
+        self.assertEqual((clone / "empty" / ".gitkeep").read_text(), "user file")
+
+    def test_an_empty_tvpaint_blueprint_remains_publishable_without_placeholder_files(self):
+        from localiser_tray.blueprint import blueprint_sources
+
+        source, shared = blueprint_sources("tvpaint")
+        clone_bundle(self.config, "tvpaint", "empty", source=source, shared=shared, omit_placeholders=True)
+        publish_to_repository(self.config, "tvpaint", "empty", bundle="empty")
+        release = pull_release("tvpaint", "empty", self.config)
+        self.assertTrue((release.release_root / "profile").is_dir())
+        self.assertEqual(list(release.release_root.rglob(".gitkeep")), [])
+        appdata = self.tmp / "tvpaint-appdata"
+        profile = appdata / "tvp animation 11" / "default"
+        profile.mkdir(parents=True)
+        self.write_studio_config({"tvpaint": {"11": "empty"}})
+        with patch("localiser.tvpaint.sys.platform", "win32"):
+            sync_release("tvpaint", "11", self.config, {"APPDATA": str(appdata)})
+        self.assertEqual(list(profile.iterdir()), [])
+
     def test_every_blueprint_clones_publishes_and_starts_without_example_tools(self):
         from localiser.hosts import HOSTS
         from localiser_tray.blueprint import blueprint_sources
@@ -113,7 +135,9 @@ if host == "nuke":
         for host in HOSTS:
             with self.subTest(host=host):
                 source, shared = blueprint_sources(host)
-                clone = clone_bundle(self.config, host, "0.0.0-dev", source=source, shared=shared)
+                clone = clone_bundle(
+                    self.config, host, "0.0.0-dev", source=source, shared=shared, omit_placeholders=True
+                )
                 self.assertTrue((clone / "README.md").is_file())
                 location = clone / ("modules" if host == "blender" else ".") / "tls_common" / "__init__.py"
                 self.assertTrue(location.is_file())
@@ -122,10 +146,12 @@ if host == "nuke":
                 if host == "harmony":
                     self.assertTrue((clone / "scripts").is_dir())
                     self.assertEqual(list((clone / "scripts").glob("*.js")), [])
+                if host == "tvpaint":
+                    self.assertTrue((clone / "profile" / "george").is_dir())
                 publish_to_repository(self.config, host, "0.0.0-dev", bundle="0.0.0-dev")
                 release = pull_release(host, "0.0.0-dev", self.config)
                 self.assertTrue((release.release_root / "README.md").is_file())
-                if host != "harmony":
+                if host not in ("harmony", "tvpaint"):
                     env = dict(os.environ, TLS_LOG_DIR=str(self.tmp / "logs"))
                     result = subprocess.run(
                         [sys.executable, "-c", script, host, str(release.release_root)],

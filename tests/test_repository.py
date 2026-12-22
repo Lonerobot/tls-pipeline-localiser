@@ -6,6 +6,7 @@ import json
 import threading
 import urllib.error
 from pathlib import Path
+from unittest.mock import patch
 
 from localiser import ConfigError, ReleaseUnavailableError, VerificationError, parse_local_config, sync_release
 from localiser.branding import cached_branding, refresh_branding
@@ -131,6 +132,22 @@ class WebRepositoryTests(WorkstationTestCase):
         release = sync_release("maya", SERIES, self.web_config(), {})
         self.assertEqual(release.release_id, "1.0")
         self.assertEqual((release.python_root / "__init__.py").read_text(), "VALUE = 'web'\n")
+
+    def test_sync_deploys_tvpaint_from_a_web_repository(self):
+        profile = self.tmp / "appdata" / "tvp animation 11" / "default"
+        profile.mkdir(parents=True)
+        self.write_studio_config({"tvpaint": {"11": "1.0"}})
+        self.publish("tvpaint", "1.0", {"profile/george/tls-web.grg": "web script"})
+        with patch("localiser.tvpaint.sys.platform", "win32"):
+            release = sync_release("tvpaint", "11", self.web_config(), {"APPDATA": str(profile.parent.parent)})
+        self.assertEqual(release.release_id, "1.0")
+        self.assertEqual((profile / "george" / "tls-web.grg").read_text(), "web script")
+        self.publish("tvpaint", "2.0", {"profile/george/tls-new.grg": "new script"})
+        self.write_studio_config({"tvpaint": {"11": "2.0"}})
+        with patch("localiser.tvpaint.sys.platform", "win32"):
+            sync_release("tvpaint", "11", self.web_config(), {"APPDATA": str(profile.parent.parent)})
+        self.assertFalse((profile / "george" / "tls-web.grg").exists())
+        self.assertEqual((profile / "george" / "tls-new.grg").read_text(), "new script")
 
     def test_a_tampered_zip_over_http_fails_the_checksum(self):
         self.write_studio_config({"maya": "1.0"})

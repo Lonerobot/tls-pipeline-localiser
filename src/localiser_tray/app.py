@@ -439,6 +439,7 @@ class Manager(QObject):
                 folder = clone_bundle(
                     config, request["host"], request["tag"], release=request.get("release"),
                     source=source, shared=shared, unzip=request.get("unzip", False),
+                    omit_placeholders=bool(request.get("blueprint")),
                 )
             except ZippedSourceError as exc:  # not a failure: ask whether to unzip it
                 self.zipFound.emit(request, str(exc))

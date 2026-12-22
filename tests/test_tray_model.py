@@ -188,6 +188,11 @@ class HostChoiceTests(WorkstationTestCase):
             self.assertEqual(model.launcher_choices(config), [("maya", "2025"), ("nuke", "17.0")])
         self.assertEqual(model.launcher_choices(None), [])
 
+    def test_tvpaint_is_not_offered_as_a_launcher_host(self):
+        config = replace(self.config, hosts={"tvpaint": ("11",)})
+        with patch.object(model, "detect_installed_series", return_value=["11"]):
+            self.assertEqual(model.launcher_choices(config), [])
+
     def test_lists_installed_and_enabled_series_for_every_host(self):
         roots = [self.tmp / "pf"]
         (roots[0] / "Autodesk" / "Maya2025").mkdir(parents=True)
@@ -196,7 +201,7 @@ class HostChoiceTests(WorkstationTestCase):
         (roots[0] / "Nuke17.0v3").mkdir(parents=True)
         config = replace(self.config, hosts={"maya": ("2026",), "blender": ("4.0",)})
         choices = {choice.host: choice for choice in model.host_choices(config, roots)}
-        self.assertEqual(set(choices), {"max", "maya", "nuke", "blender", "harmony"})
+        self.assertEqual(set(choices), {"max", "maya", "nuke", "blender", "harmony", "tvpaint"})
         self.assertEqual(choices["max"].series, [("2027", True, False)])
         self.assertEqual(choices["maya"].series, [("2025", True, False), ("2026", True, True)])
         self.assertEqual(choices["nuke"].series, [("17.0", True, False)])

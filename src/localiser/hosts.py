@@ -6,6 +6,7 @@ and how to detect which versions are installed on a workstation.
 """
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -25,10 +26,14 @@ class HostInfo:
     executable: str = ""  # the program inside an install folder, with {series} filled in
     python_version: str | None = None  # external runtime required by the host; other DCCs bring their own
     requires_python_entry: bool = True
+    supports_launch: bool = True
 
     @property
     def icon(self) -> Path | None:
         path = ICONS_DIR / f"{self.name}.png"
+        if path.is_file():
+            return path
+        path = ICONS_DIR / f"{self.name}.svg"
         return path if path.is_file() else None
 
 
@@ -62,6 +67,11 @@ HOSTS: dict[str, HostInfo] = {
         install_pattern=r"^Blender (\d+\.\d+)$",
         executable="blender.exe",
     ),
+    "tvpaint": HostInfo(
+        "tvpaint", "TVPaint", "", install_folder="TVPaint Developpement",
+        install_pattern=r"^TVPaint Animation (\d+)(?:\.\d+)*(?: (?:Std|Pro))? \(64bits\)$",
+        requires_python_entry=False, supports_launch=False,
+    ),
 }
 
 def program_files_roots(environ: Mapping[str, str] | None = None) -> list[Path]:
@@ -77,9 +87,17 @@ def program_files_roots(environ: Mapping[str, str] | None = None) -> list[Path]:
 def detect_installed_series(host: str, roots: list[Path] | None = None) -> list[str]:
     """The series of `host` installed in the standard Windows locations, oldest first.
 
-    Several patch builds of one series (Nuke 15.1v2 and 15.1v10) are one series. Other platforms return
-    an empty list until their locations are added here.
+    Several patch builds of one series (Nuke 15.1v2 and 15.1v10) are one series. TVPaint uses its major
+    version, shared by its profiles; on Linux its existing profile folders are used for discovery.
     """
+    if host == "tvpaint" and roots is None and sys.platform.startswith("linux"):
+        parent = Path.home() / ".tvp"
+        try:
+            names = [entry.name for entry in parent.iterdir() if entry.is_dir()]
+        except OSError:
+            return []
+        pattern = re.compile(r"^tvp animation (\d+)(?: pro)?$")
+        return sorted({match.group(1) for name in names if (match := pattern.match(name))}, key=int)
     info = HOSTS.get(host)
     if info is None or not info.install_pattern:
         return []

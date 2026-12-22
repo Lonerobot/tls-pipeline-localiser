@@ -26,6 +26,7 @@ from .sync import (
     source_variable,
     sync_release,
 )
+from .tvpaint import deployment_current
 
 DISCOVERY_VARIABLES = {name: info.discovery_variable for name, info in HOSTS.items()}
 
@@ -181,6 +182,11 @@ def main(argv=None):
                 print(f"Update available: {args.host} {args.series}: {current or 'not prepared'} -> {target.release_id}")
                 print("Run sync, then restart the DCC to use the update.")
                 return 1
+            if args.host == "tvpaint" and not deployment_current(
+                DataLayout(config.bundle_repository), args.series, target.release_id, env
+            ):
+                print(f"TVPaint {args.series} profiles need deployment. Run sync.")
+                return 1
             print(f"Up to date: {args.host} {args.series}: {current}")
             return 0
         if args.action == "sync":
@@ -188,7 +194,10 @@ def main(argv=None):
                 env[override_variable(args.host)] = args.bundle
             release = sync_release(args.host, args.series, config, env)
             print(f"Prepared {args.host} {args.series}: {release.release_id} at {release.release_root}")
-            print("Running DCC sessions are unchanged; restart to use this selection.")
+            if args.host == "tvpaint":
+                print("Files were copied to existing TVPaint profiles; restart TVPaint if needed.")
+            else:
+                print("Running DCC sessions are unchanged; restart to use this selection.")
             return 0
         if not args.command:
             parser.error("launch requires a DCC executable")

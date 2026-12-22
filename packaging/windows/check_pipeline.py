@@ -21,7 +21,10 @@ def main():
     payload = Path(sys.argv[1]).resolve()
     load_package("localiser", payload / "localiser")
 
-    from localiser import clone_bundle, install_pipeline_code, load_local_config, publish_release, publish_to_repository, sync_release
+    from localiser import (
+        clone_bundle, install_pipeline_code, load_local_config, publish_release, publish_to_repository, pull_release,
+        sync_release,
+    )
 
     for name in list(os.environ):
         if name == "TLS_PIPELINE" or name.startswith("TLS_PIPELINE_"):
@@ -55,14 +58,25 @@ def main():
             sync_release(host, series, config, {})
 
         blueprints = payload / "localiser_tray" / "blueprints"
-        for host in ("maya", "max", "nuke", "harmony", "blender"):
-            clone = clone_bundle(config, host, "0.0.0-dev", source=blueprints / host, shared=[blueprints / "_shared"])
+        for host in ("maya", "max", "nuke", "harmony", "blender", "tvpaint"):
+            clone = clone_bundle(
+                config, host, "0.0.0-dev", source=blueprints / host, shared=[blueprints / "_shared"],
+                omit_placeholders=True,
+            )
             shared = clone / ("modules" if host == "blender" else ".") / "tls_common" / "__init__.py"
             if not (clone / "README.md").is_file() or not shared.is_file():
                 raise RuntimeError(f"{host}: blueprint payload is incomplete")
             if host == "harmony" and not (clone / "scripts").is_dir():
                 raise RuntimeError("harmony: blueprint scripts directory is missing")
+            if host == "tvpaint" and not (clone / "profile" / "george").is_dir():
+                raise RuntimeError("tvpaint: blueprint profile is missing")
+            if host == "tvpaint" and any(clone.rglob(".gitkeep")):
+                raise RuntimeError("tvpaint: blueprint placeholders were copied")
             publish_to_repository(config, host, "blueprint-smoke", bundle="0.0.0-dev")
+            if host == "tvpaint":
+                release = pull_release(host, "blueprint-smoke", config)
+                if not (release.release_root / "profile").is_dir():
+                    raise RuntimeError("tvpaint: published blueprint profile is missing")
             print(f"{host}: packaged blueprint cloned and published")
 
         repository.rename(work / "offline")

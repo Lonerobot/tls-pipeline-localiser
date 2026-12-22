@@ -11,11 +11,18 @@ The supported applications are defined in code, not config: `HOSTS` in [`src/loc
 | Which bundle each version gets | the studio config's `hosts.<id>` (edited in admin mode) |
 | Which versions a user runs | the local config's `hosts` (the "Applications to keep up to date" tickboxes) |
 
-Config only chooses among what `HOSTS` defines, so a new application needs a `HOSTS` entry, an icon and a stub (and a bundle source). Making the list configurable is possible later but isn't done.
+Config only chooses among what `HOSTS` defines. A new application needs a `HOSTS` entry, an icon and a bundle source, plus an appropriate integration: most hosts use a stub, while TVPaint deploys profile files directly. Making the list configurable is possible later but isn't done.
 
-The Create tab also ships a starter blueprint for each supported host. It creates a local `0.0.0-dev` bundle containing the host's startup and menu/tool-loading infrastructure, shared logging and a README with configuration guidance, but no example tools. Add tools to that bundle, publish it, and select the published release in the studio config. Harmony starts with an empty `scripts/` directory; Blender places shared packages under `modules/`. Published sources remain available as a separate direct-publish option.
+The Create tab also ships a starter blueprint for each supported host. It creates a local development bundle containing host-appropriate startup or profile structure, shared logging and a README with configuration guidance, but no example tools. Add tools to that bundle, publish it, and select the published release in the studio config. Harmony starts with an empty `scripts/` directory; Blender places shared packages under `modules/`; TVPaint starts with a `profile/` tree. Published sources remain available as a separate direct-publish option.
 
-The bundle's entry point is `<python_root>/__init__.py`. The publisher uses `python_root` `startup` and shared destination `modules` for Blender, and `.` for both for other hosts. A `bundle.json` at the root of a source folder overrides them (`{"schema_version": 1, "python_root": "...", "shared_destination": "..."}`); it is publishing metadata and isn't shipped in the zip.
+For Python-bootstrap hosts the bundle's entry point is `<python_root>/__init__.py`; Harmony and TVPaint do not require one. The publisher uses `python_root` `startup` and shared destination `modules` for Blender, and `.` for both for other hosts. A `bundle.json` at the root of a source folder overrides them (`{"schema_version": 1, "python_root": "...", "shared_destination": "..."}`); it is publishing metadata and isn't shipped in the zip.
+
+### TVPaint
+
+TVPaint is deployed into existing user profiles during sync, not launched by the tray. Its bundle uses
+`profile/` instead of a Python entry point; George `.grg` scripts deploy to the profile's `george`
+root. The [TVPaint blueprint](../../src/localiser_tray/blueprints/tvpaint/README.md) covers staging,
+file ownership, cleanup, migration and the unresolved TVPX brush workflow.
 
 ### Harmony
 

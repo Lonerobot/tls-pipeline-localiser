@@ -218,12 +218,12 @@ class CreatePage(QWidget):
         form.addRow(self.from_source, self.source_row)
         form.addRow("Shared packages", self.shared_row)
         form.addRow(self.from_blueprint)
-        note = QLabel("The new bundle is made in the dev folder of the local releases folder: dev/<application>/<version tag>. "
-                      "Edit it there, then override an application with it on the Status tab.")
-        note.setWordWrap(True)
+        self.local_note = QLabel()
+        self.local_note.setWordWrap(True)
+        self._update_local_note()
         layout.addWidget(details)
         layout.addWidget(start)
-        layout.addWidget(note)
+        layout.addWidget(self.local_note)
         return panel
 
     def _build_publish(self) -> QWidget:
@@ -354,10 +354,22 @@ class CreatePage(QWidget):
 
     def _on_host_changed(self):
         self._update_host_icon()
+        self._update_local_note()
         self._fill_releases(keep=False)  # another application's release can't be used for this one
         self._version_edited = False
         self._fill_bundles(keep=False)
         self.hostChanged.emit(self.host.currentData())
+
+    def _update_local_note(self):
+        instruction = (
+            "Edit it there, then override an application with it on the Status tab."
+            if HOSTS[self.host.currentData()].supports_launch
+            else "Edit it there, then publish it and select the studio release to deploy it."
+        )
+        self.local_note.setText(
+            "The new bundle is made in the dev folder of the local releases folder: "
+            f"dev/<application>/<version tag>. {instruction}"
+        )
 
     def _update_host_icon(self):
         info = HOSTS[self.host.currentData()]

@@ -96,6 +96,8 @@ class DetectionTests(WorkstationTestCase):
             "Toon Boom Animation/Toon Boom Harmony 25.2 Premium",
             "Toon Boom Animation/Toon Boom Harmony 25.10 Premium",
             "Toon Boom Animation/Toon Boom Harmony 25.2 Premium Extras",
+            "TVPaint Developpement/TVPaint Animation 11.7.6 Std (64bits)",
+            "TVPaint Developpement/TVPaint Animation 11.7.6 Pro (64bits)",
         ):
             (pf / folder).mkdir(parents=True)
         self.assertEqual(detect_installed_series("maya", [pf]), ["2022", "2025", "2026"])
@@ -103,13 +105,21 @@ class DetectionTests(WorkstationTestCase):
         self.assertEqual(detect_installed_series("nuke", [pf]), ["15.1", "17.0"])
         self.assertEqual(detect_installed_series("blender", [pf]), ["4.2", "5.2", "10.1"])  # numeric, not text, order
         self.assertEqual(detect_installed_series("harmony", [pf]), ["24", "25.2", "25.10"])
+        self.assertEqual(detect_installed_series("tvpaint", [pf]), ["11"])
 
     def test_missing_roots_and_unknown_hosts_find_nothing(self):
         self.assertEqual(detect_installed_series("maya", [self.tmp / "nowhere"]), [])
         self.assertEqual(detect_installed_series("houdini", [self.tmp]), [])
 
+    def test_linux_tvpaint_uses_existing_major_version_profiles_for_discovery(self):
+        home = self.tmp / "home"
+        for folder in ("tvp animation 11", "tvp animation 11 pro", "tvp animation 12"):
+            (home / ".tvp" / folder).mkdir(parents=True)
+        with patch("localiser.hosts.sys.platform", "linux"), patch("pathlib.Path.home", return_value=home):
+            self.assertEqual(detect_installed_series("tvpaint"), ["11", "12"])
+
     def test_the_registry_covers_supported_hosts_with_their_publish_defaults(self):
-        self.assertEqual(set(HOSTS), {"max", "maya", "nuke", "blender", "harmony"})
+        self.assertEqual(set(HOSTS), {"max", "maya", "nuke", "blender", "harmony", "tvpaint"})
         self.assertEqual((HOSTS["blender"].python_root, HOSTS["blender"].shared_destination), ("startup", "modules"))
         self.assertEqual((HOSTS["maya"].python_root, HOSTS["maya"].shared_destination), (".", "."))
 

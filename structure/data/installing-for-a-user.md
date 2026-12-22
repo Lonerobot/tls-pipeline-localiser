@@ -42,7 +42,9 @@ Entries are idempotent. A file that isn't marked as ours is never overwritten or
 
 ### Updates reach users outside the DCC
 
-A running DCC never polls for updates or interrupts the user. A session keeps the release it started with, and a newly selected release takes effect the next time the DCC starts. The tray app reports the result and applies updates (below). An in-DCC notice was tried (a timer in each host) and removed: on Maya 2026 it could not be shown to be safe during startup, and the stability risk outweighed the benefit.
+A running DCC never polls for updates or interrupts the user. A session keeps the release it started with, and a newly selected release takes effect the next time the DCC starts. TVPaint is an exception: sync copies files directly into its existing user profiles, and changes may require restarting it. The tray app reports the result and applies updates (below). An in-DCC notice was tried (a timer in each host) and removed: on Maya 2026 it could not be shown to be safe during startup, and the stability risk outweighed the benefit.
+
+TVPaint bundles use a `profile/` tree. George scripts are placed directly in the profile's `george` folder, including scripts nested in the bundle; duplicate script names are rejected. Other paths are copied relative to the profile root. Sync overwrites matching files and removes previously managed files absent from the new bundle, including locally edited files. Other files are retained. Failures are reported even if some files have already changed. Both existing Standard and Pro profiles are targeted. Start TVPaint normally; its deployment does not use a launch or override button. See the [TVPaint blueprint](../../src/localiser_tray/blueprints/tvpaint/README.md).
 
 ### The tray app
 

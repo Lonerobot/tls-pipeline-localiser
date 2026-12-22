@@ -842,6 +842,41 @@ class TrayAppTests(WorkstationTestCase):
         self.assertTrue(page.source_row.isEnabled())
         self.assertTrue(page.shared_row.isEnabled())
 
+    def test_tvpaint_blueprint_creates_a_staging_folder_that_can_be_published(self):
+        import zipfile
+
+        self.write_local(hosts={"maya": [SERIES]})
+        manager = self.make_manager()
+        self.wait_for(lambda: not manager.busy)
+        manager.window.set_admin(True)
+        page = manager.window.create
+        page.host.setCurrentIndex(page.host.findData("tvpaint"))
+        page.from_blueprint.click()
+        self.assertIn("publish", page.local_note.text())
+        self.assertNotIn("override", page.local_note.text())
+        page.create_button.click()
+        destination = self.root / "bundles" / "dev" / "tvpaint" / "0.0.0-dev"
+        self.wait_for(lambda: (destination / ".tls-clone.json").is_file() and not manager.creating)
+        expected = {"Brushes", "CustomPanel", "filterstack", "FSF", "george", "icons", "keymaps",
+                    "mixers", "opacitymaps", "particlelibs", "plugins", "templates"}
+        self.assertEqual({path.name for path in (destination / "profile").iterdir()}, expected)
+        self.assertEqual(list(destination.rglob(".gitkeep")), [])
+        script = destination / "profile" / "george" / "tls-tool.grg"
+        script.write_text("studio tool", encoding="utf-8")
+        self.assertEqual(page.folder, str(destination))
+        page.mode_publish.click()
+        self.assertEqual(page.bundle.currentData(), "0.0.0-dev")
+        page.version.setText("1.0")
+        manager.window.confirm = lambda title, text: True
+        page.publish_button.click()
+        release = self.repo / "hosts" / "tvpaint" / "1.0"
+        self.wait_for(lambda: (release / "pipeline.zip").is_file() and not manager.creating)
+        with zipfile.ZipFile(release / "pipeline.zip") as archive:
+            self.assertEqual(archive.read("profile/george/tls-tool.grg"), b"studio tool")
+            self.assertNotIn(".tls-clone.json", archive.namelist())
+            self.assertFalse(any(name.endswith("/.gitkeep") for name in archive.namelist()))
+        self.assertFalse((self.tmp / "appdata" / "tvp animation 11").exists())
+
     def test_the_host_icon_follows_the_application_for_both_source_folder_modes(self):
         from PySide6.QtGui import QIcon
         from localiser.hosts import HOSTS
@@ -1080,6 +1115,16 @@ class TrayAppTests(WorkstationTestCase):
         self.assertIsNone(status.table.cellWidget(1, 5))  # nothing to launch or override
         manager.window.close()
         self.assertEqual(status.table.rowCount(), 1)
+
+    def test_tvpaint_status_has_no_launch_or_override_actions(self):
+        from localiser.status import EntryStatus
+        from localiser_tray.window import StatusPage
+
+        page = StatusPage()
+        self.addCleanup(page.deleteLater)
+        page.show_entries([EntryStatus("tvpaint", "11", "current", "1.0", "1.0")], None)
+        self.assertEqual(page.table.item(0, 0).text(), "TVPaint")
+        self.assertIsNone(page.table.cellWidget(0, 5))
 
     def test_a_web_repository_disables_the_studio_drop_downs_with_the_reason(self):
         self.write_local(hosts={"maya": [SERIES]}, remote_repository="https://example.com/studio")

@@ -20,11 +20,13 @@ where = ["src"]
 exclude = ["localiser_tray.blueprints", "localiser_tray.blueprints.*"]
 
 [tool.setuptools.package-data]
+localiser = ["icons/*.png", "icons/*.svg"]
 localiser_tray = [
     "blueprints/*/*",
     "blueprints/*/*/*",
     "blueprints/*/*/*/*",
     "blueprints/*/*/*/*/*",
+    "blueprints/tvpaint/profile/*/.gitkeep",
 ]
 
 [tool.setuptools.dynamic]

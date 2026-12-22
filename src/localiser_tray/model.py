@@ -58,6 +58,8 @@ def describe(entry: EntryStatus) -> str:
     if state == CURRENT:
         return f"Up to date ({entry.selected})"
     if state == UPDATE_AVAILABLE:
+        if entry.host == "tvpaint" and entry.selected == entry.target:
+            return "TVPaint profiles need deployment"
         return f"Update available: {entry.selected} -> {entry.target}"
     if state == NOT_PREPARED:
         return f"Not installed yet (studio release {entry.target})" if entry.target else "Not installed yet"
@@ -67,6 +69,8 @@ def describe(entry: EntryStatus) -> str:
     if state == UNSUPPORTED:
         return "Not supported by the studio config"
     if state == NO_BUNDLE:
+        if entry.host == "tvpaint":
+            return "No studio bundle selected - deployed files are retained"
         return "No studio bundle selected - the pipeline won't load"
     if state == NOT_ENABLED:
         detail = f" - {entry.message}" if entry.message else ""
@@ -199,7 +203,9 @@ def launcher_choices(config: LocalConfig | None, roots: list | None = None) -> l
         return []
     enabled = enabled_entries(config, cached_only=True)  # the launcher is built on the UI thread: no repository reads
     choices = []
-    for name in HOSTS:
+    for name, info in HOSTS.items():
+        if not info.supports_launch:
+            continue
         installed = set(detect_installed_series(name, roots))
         usable = sorted(installed & {series for host, series in enabled if host == name}, key=_series_key)
         if usable:

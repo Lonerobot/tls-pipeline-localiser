@@ -63,7 +63,8 @@ def publish_release(
 
 
 def _write_release(
-    entries: list[tuple[str, Path]], repository_root: Path, package_id: str, release_id: str, python_root: str
+    entries: list[tuple[str, Path]], repository_root: Path, package_id: str, release_id: str, python_root: str,
+    *, empty_directories: tuple[str, ...] = (),
 ) -> Manifest:
     """Zip `entries` (archive name, file path), write the manifest, and place both on the share."""
     package_id = validate_id(package_id, "package_id")
@@ -86,6 +87,10 @@ def _write_release(
                 info.external_attr = 0o644 << 16
                 with open(path, "rb") as handle, zf.open(info, "w") as sink:
                     shutil.copyfileobj(handle, sink)
+            for name in empty_directories:
+                info = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
+                info.external_attr = (0o40755 << 16) | 0x10
+                zf.writestr(info, b"")
         manifest = Manifest(
             package_id=package_id,
             release_id=release_id,

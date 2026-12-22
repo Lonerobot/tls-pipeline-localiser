@@ -4,6 +4,29 @@ Working log for [01_design_brief.md](./01_design_brief.md). `[x]` = decided (by 
 
 This log includes historical proposals and implementation notes; see [system documentation](../structure/DATA.md) for current workflows.
 
+## Current handoff (2026-12-22)
+
+- TVPaint uses profile deployment rather than a launcher or session override. Create a TVPaint
+  blueprint, stage its `profile/` files, publish and select a bundle, then sync. George scripts go
+  directly to the profile's `george` root; same-name scripts in nested source folders are rejected.
+  Existing tracked scripts from the earlier studio-folder layout migrate on the next sync. See the
+  [blueprint](../src/localiser_tray/blueprints/tvpaint/README.md) for the workflow and ownership rules.
+- Sync tracks files per profile, repairs missing or edited managed files and removes managed files
+  omitted by newer bundles. Incoming paths overwrite existing files; unrelated files remain. This
+  includes `config.ini` if the bundle supplies it. Selecting no bundle retains deployed files.
+- The user reports the copying approach works well enough on their workstation. Verify the new
+  George-root layout and update/migration behavior in TVPaint itself; automated tests use temporary
+  profiles. Linux profile paths are also covered only by tests, not a real installation.
+- TVPX brush packages have not been verified to install by copying into `Brushes`; investigate a
+  practical, artist-friendly deployment/import workflow in TVPaint. The documented manual import
+  is drag-and-drop into TVPaint. No automatic brush conversion or installation is implemented.
+- The Windows installer has packaged smoke tests, but clean-account/VM install and upgrade validation
+  is still outstanding. Existing user profiles and repository releases should not be modified for
+  tests without an explicit decision.
+- On the build workstation, the full unittest run aborted in the Qt tray tests and the single-instance
+  test encountered a shared temporary lock. Running the 415 non-tray tests together and each of the
+  67 tray tests in a separate process with an isolated temporary directory passed (one non-tray skip).
+
 ## Decided
 - [x] Releases are **zip bundles** (copy zip locally, then extract), not folder copies.
 - [x] AYON integration, project overrides and signing are deferred; AYON will later call the same core.

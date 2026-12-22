@@ -8,7 +8,7 @@ import json
 import re
 import shutil
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -65,13 +65,14 @@ def _unzip_python_root(archive: Path, host: str) -> str:
 
 def clone_bundle(
     config: LocalConfig, host: str, tag: str, *, release: str | None = None, source: Path | str | None = None,
-    shared: Iterable = (), unzip: bool = False,
+    shared: Iterable = (), unzip: bool = False, omit_placeholders: bool = False,
 ) -> Path:
     """Make `dev/<host>/<tag>` from a published `release` (installed first if need be) or from a bundle `source`
     folder with the `shared` packages merged in. Never overwrites: an existing tag is an error. Returns the folder.
 
     A `source` that is really a zipped bundle raises `ZippedSourceError`; with `unzip` it is extracted and cloned
-    as it is (a published bundle already has its shared packages in it)."""
+    as it is (a published bundle already has its shared packages in it). When `omit_placeholders` is set,
+    source `.gitkeep` files create empty directories instead of being copied."""
     validate_host(host)
     validate_id(tag, "version tag")
     if bool(release) == bool(source):
@@ -81,6 +82,8 @@ def clone_bundle(
     if destination.exists():
         raise PublishError(f"{host}/{tag} already exists in the dev folder; choose another version tag")
     archive = find_zipped_bundle(source) if source else None
+    if omit_placeholders and (release or archive):
+        raise PublishError("placeholder omission requires a source folder")
     if archive and not unzip:
         raise ZippedSourceError(f"{source} holds a zipped bundle ({archive.name}), not source code", archive)
     layout.ensure()
@@ -103,8 +106,18 @@ def clone_bundle(
             if not any(p.is_file() for p in Path(source).rglob("*")):
                 raise PublishError(f"there are no files to clone in {source}")
             plan = plan_bundle(Path(source), host, list(shared))
+            directories = []
+            if omit_placeholders:
+                placeholders = [
+                    name for name, path in plan.entries
+                    if path.name == ".gitkeep" and path == Path(source) / name
+                ]
+                directories = [Path(name).parent for name in placeholders]
+                plan = replace(plan, entries=[entry for entry in plan.entries if entry[0] not in placeholders])
             require_bundle_entry(host, Path(source), plan.python_root, plan.entries)
             materialize_plan(plan, stage)
+            for directory in directories:
+                (stage / directory).mkdir(parents=True, exist_ok=True)
             python_root = plan.python_root
             origin = f"source {Path(source).resolve()}"
         require_bundle_entry(host, stage, python_root, source=origin)
@@ -155,7 +168,12 @@ def publish_to_repository(
         entries = [(name, path) for name, path in _collect(folder) if name != CLONE_MARKER]
         if not entries:
             raise PublishError(f"there are no files to publish in {folder}")
-        manifest = _write_release(entries, remote, host, version, python_root)
+        # A placeholder-free TVPaint blueprint still needs its empty profile directory in the release.
+        empty_directories = (
+            ("profile/",) if host == "tvpaint" and (folder / "profile").is_dir()
+            and not any(name.startswith("profile/") for name, _ in entries) else ()
+        )
+        manifest = _write_release(entries, remote, host, version, python_root, empty_directories=empty_directories)
     else:
         if not folder.is_dir():
             raise PublishError(f"source folder not found: {folder}")

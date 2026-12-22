@@ -17,13 +17,15 @@ from .config import (
     validate_python_root,
     validate_series,
 )
-from .errors import ConfigError, NoBundleSelectedError, PublishError, ReleaseUnavailableError
+from .errors import ConfigError, LocaliserError, NoBundleSelectedError, PublishError, ReleaseUnavailableError
 from .fsutil import atomic_write_text
 from .install import LocalRelease, _read_marker, ensure_release
 from .layout import CLONE_MARKER, DataLayout
+from .lock import FileLock
 from .logs import log_event
 from .publisher import plan_bundle, require_bundle_entry
 from .resolve import override_variable
+from .tvpaint import deploy_profile
 
 SHARED_VARIABLE = "TLS_PIPELINE_SHARED_SOURCES"  # folders of shared packages a dev source gets on sys.path (os.pathsep list)
 MAX_LAUNCH_RELEASE = "TLS_PIPELINE_MAX_LAUNCH_RELEASE"
@@ -62,11 +64,18 @@ def sync_release(
         raise ReleaseUnavailableError(
             "cached bundle is incomplete; repair required before sync", host=host, release_id=release.release_id
         )
+    layout = DataLayout(config.bundle_repository)
     state = {"schema_version": 1, "release_id": release.release_id}
-    atomic_write_text(
-        DataLayout(config.bundle_repository).prepared_file(host, series),
-        json.dumps(state, sort_keys=True) + "\n",
-    )
+    if host == "tvpaint":
+        env = os.environ if environ is None else environ
+        try:
+            with FileLock(layout.locks / f"tvpaint__{series}.lock"):
+                deploy_profile(release.release_root, series, release.release_id, layout, env)
+                atomic_write_text(layout.prepared_file(host, series), json.dumps(state, sort_keys=True) + "\n")
+        except OSError as exc:
+            raise LocaliserError(f"TVPaint deployment could not be recorded: {exc}") from exc
+    else:
+        atomic_write_text(layout.prepared_file(host, series), json.dumps(state, sort_keys=True) + "\n")
     return release
 
 

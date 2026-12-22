@@ -30,6 +30,7 @@ class LocalisedRelease:
     release_root: Path
     python_root: Path
     extra_paths: tuple = ()  # folders to put on sys.path as well: the shared packages of a dev source
+    studio_name: str | None = None
 
 
 def localise(
@@ -64,6 +65,7 @@ def localise(
         source=resolution.source,
         release_root=local.release_root,
         python_root=local.python_root,
+        studio_name=resolution.studio_name,
     )
     _remember(layout, result)
     log_event(

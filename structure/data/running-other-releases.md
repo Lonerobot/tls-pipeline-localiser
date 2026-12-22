@@ -1,5 +1,10 @@
 ## Running something other than the selected release
 
+These launch and session override workflows do not apply to TVPaint: the tray has no TVPaint launcher
+or development-bundle override. TVPaint sync deploys its selected bundle into user profiles; see
+the [TVPaint blueprint](../../src/localiser_tray/blueprints/tvpaint/README.md). A CLI `sync --bundle`
+also changes the deployed profile files, rather than creating a temporary session.
+
 `sync` selects one release per host and series for the whole machine. Three tools run something else without touching that selection:
 
 | Need | How |
